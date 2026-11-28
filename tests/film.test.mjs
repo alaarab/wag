@@ -1,7 +1,7 @@
 // wag film: a walk played on the app with nobody watching, as a video.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { browser, built, hasBrowser, repo, scratch, serve, tidy } from './helpers.mjs';
@@ -20,7 +20,7 @@ describe('wag film', { skip }, () => {
     const home = scratch('film');
     writeFileSync(join(home, 'pack.json'), JSON.stringify({ app: `${site.origin}/guide`, decks: built, browser: { cdp: there.cdp } }));
     const out = join(home, 'walk.mp4');
-    const child = spawn(process.execPath, [join(repo, 'bin/wag.mjs'), 'film', home, 'guided', '--out', out, '--size', '1280x720', '--port', '5197'], { stdio: 'ignore' });
+    const child = spawn(process.execPath, [join(repo, 'bin/wag.mjs'), 'film', home, 'guided', '--out', out, '--size', '1280x720', '--captions', 'srt', '--port', '5197'], { stdio: 'ignore' });
     const code = await new Promise((done) => child.once('exit', done));
     assert.equal(code, 0);
     assert.ok(existsSync(out));
@@ -28,5 +28,8 @@ describe('wag film', { skip }, () => {
     assert.deepEqual([width, height], [1280, 720]);
     // six steps, each its lines' reading time and a pause: well over a few seconds
     assert.ok(seconds > 15, `the video is ${seconds} s`);
+    const captions = readFileSync(join(home, 'walk.srt'), 'utf8');
+    assert.match(captions, /^Check: it matches\.$/m);
+    assert.match(captions, /^Check: all 3 match\.$/m);
   });
 });

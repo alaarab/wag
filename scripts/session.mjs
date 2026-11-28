@@ -279,10 +279,12 @@ async function stopRecording({ gif = false, width = 960 } = {}) {
   return { ok: true, video, seconds: Math.round(length), walkthrough: join(done.folder, 'walkthrough.md'), subtitles: join(done.folder, 'session.srt'), gifs: gif ? gifs : undefined, private: Boolean(label) };
 }
 
-/** Show a line and speak it: it is heard as soon as its audio exists, which for a warm voice is a fraction of a second. */
 let spokenLines = 0;
+const nextLineId = () => `line-${String(++spokenLines).padStart(4, '0')}`;
+
+/** Show a line and speak it: it is heard as soon as its audio exists, which for a warm voice is a fraction of a second. */
 async function sayLine(text, { caption = true } = {}) {
-  const id = `line-${String(++spokenLines).padStart(4, '0')}`;
+  const id = nextLineId();
   const made = await speak(id, text);
   // on the page too, when it has the bar: as text, and by voice there so no second tab is needed for sound
   let onPage = false;
@@ -355,6 +357,11 @@ async function deckLine(line) {
 
 const stepText = (step) => step.lines.map((line) => line.text).join(' ') || step.title;
 const stepHead = () => `${walk.title} \u00b7 ${walk.at + 1} of ${walk.steps.length} \u00b7 ${walk.steps[walk.at].title}`;
+
+function checkLine(total, bad) {
+  if (bad) return `Check: ${bad} of ${total} do not match.`;
+  return total === 1 ? 'Check: it matches.' : `Check: all ${total} match.`;
+}
 
 function findWalk(name) {
   if (!deckDir) return null;
@@ -568,7 +575,7 @@ async function arrive(at, { again = false } = {}) {
     if (walk.report) {
       await draw({ caption: `${text}\n\n${walk.report}` });
       if (bad.length) keep('Check on this step', walk.report);
-      const seconds = (await sayLine(bad.length ? `Check: ${bad.length} of ${results.length} do not match.` : results.length === 1 ? 'Check: it matches.' : `Check: all ${results.length} match.`, { caption: false })).seconds ?? 2;
+      const seconds = (await sayLine(checkLine(results.length, bad.length), { caption: false })).seconds ?? 2;
       for (const end = Date.now() + seconds * 1000; Date.now() < end && mine(); ) await sleep(150);
       if (!mine()) return;
     }
@@ -909,8 +916,9 @@ async function rehearse(name) {
 // --film NAME plays a walk on the page with nobody watching and makes a video of it: an app demo, a
 // training video. Each step's Show me is done while its lines are heard (the audio `npm run make`
 // wrote), the bar on the page shows the words, a step's own click is rung and not pressed (as in a
-// rehearsal, and the guard refuses it anyway), and its Check is read onto the bar. The tab is filmed
-// as the browser draws it, so it is as smooth as the page. It ends with 0 when every step worked.
+// rehearsal, and the guard refuses it anyway), and its Check is shown on the bar and said aloud.
+// The tab is filmed as the browser draws it, so it is as smooth as the page. It ends with 0 when
+// every step worked.
 
 async function film(name) {
   const file = name && findWalk(name);
@@ -974,8 +982,13 @@ async function film(name) {
       const results = ((await toBridge('check', { live: { check: step.live.check } }))?.results ?? []).filter((r) => !r.skipped);
       const bad = results.filter((r) => !r.ok);
       if (results.length) {
+        const line = checkLine(results.length, bad.length);
+        const id = nextLineId();
+        const made = await speak(id, line);
+        const seconds = made.seconds ?? reading(line);
         await show({ caption: `${text}\n\nCheck: ${bad.length ? bad.map((r) => `${r.label}: ${r.got}${r.want ? ` does not match ${r.want}` : ''}`).join('; ') : results.length === 1 ? `${results[0].label}: ${results[0].got}${results[0].want ? ` matches ${results[0].want}` : ''}` : `all ${results.length} match`}.` });
-        await hold(2.5);
+        said.push({ t: Date.now() / 1000, seconds, text: line, file: made.seconds ? join(dir, 'audio', `${id}.wav`) : undefined });
+        await hold(Math.max(2.5, seconds));
       }
     }
     await hold(1);
