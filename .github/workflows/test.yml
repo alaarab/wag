@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      WAG_TEST_BROWSER: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Set up film dependencies
+        run: |
+          test -x "$WAG_TEST_BROWSER"
+          ffmpeg -version
+          voice_dir="$HOME/.local/share/wag-voice"
+          python3 -m venv "$voice_dir/venv"
+          "$voice_dir/venv/bin/pip" install piper-tts==1.8.0
+          mkdir -p "$voice_dir/voices"
+          "$voice_dir/venv/bin/python" -m piper.download_voices en_US-lessac-medium --data-dir "$voice_dir/voices"
+          test -s "$voice_dir/voices/en_US-lessac-medium.onnx"
+      - run: npm test

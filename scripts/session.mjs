@@ -109,6 +109,12 @@ const toBridge = (route, body) =>
 const python = [join(voiceHome, 'venv/bin/python'), 'python3'].find((p) => p === 'python3' || existsSync(p));
 const waiting = new Map();
 let voice = null;
+function voiceStopped() {
+  voice = null;
+  for (const [id, done] of waiting) done({ id });
+  waiting.clear();
+}
+
 if (existsSync(voiceFile)) {
   voice = spawn(python, [new URL('./voice.py', import.meta.url).pathname, voiceFile], { stdio: ['pipe', 'pipe', 'inherit'] });
   createInterface({ input: voice.stdout }).on('line', (line) => {
@@ -116,8 +122,11 @@ if (existsSync(voiceFile)) {
     waiting.get(said.id)?.(said);
     waiting.delete(said.id);
   });
-  voice.on('exit', () => (voice = null));
-} else console.log(`No voice at ${voiceFile}: lines will be shown and read by the browser's own voice.`);
+  voice.on('close', voiceStopped);
+  voice.on('error', voiceStopped);
+  voice.stdin.on('error', voiceStopped);
+} else if (filmName) console.log(`No voice at ${voiceFile}: Check lines will be shown without sound.`);
+else console.log(`No voice at ${voiceFile}: lines will be shown and read by the browser's own voice.`);
 
 const spoken = (text) => Object.entries(pronounce).reduce((out, [written, said]) => out.replaceAll(written, said), text);
 
