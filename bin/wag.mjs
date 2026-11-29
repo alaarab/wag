@@ -99,7 +99,7 @@ function sessionFor(pack, { walk, rehearse, film, build = false, port } = {}) {
     ...(port ? ['--port', String(port)] : []),
     ...(pronounce ? ['--pronounce', pronounce] : []),
     ...(pack.label ? ['--label', pack.label] : []),
-    ...(film ? ['--film', film.deck, '--voice', 'none', ...film.options] : rehearse ? ['--rehearse', rehearse, '--voice', 'none'] : ['--bar', pack.start ?? '/', ...(walk ? ['--walk', walk] : []), ...(ask.command || ask.dir ? ['--ask', ask.command ? pack.at(ask.command) : script('ask.sh')] : [])]),
+    ...(film ? ['--film', film.deck, ...film.options] : rehearse ? ['--rehearse', rehearse, '--voice', 'none'] : ['--bar', pack.start ?? '/', ...(walk ? ['--walk', walk] : []), ...(ask.command || ask.dir ? ['--ask', ask.command ? pack.at(ask.command) : script('ask.sh')] : [])]),
   ];
   const env = { ...(ask.dir ? { ASK_DIR: pack.at(ask.dir) } : {}), ...(ask.prompt ? { ASK_PROMPT: ask.prompt } : {}), ...(ask.model ? { GUIDE_MODEL: ask.model } : {}), GUIDE_KEY_FILE: key, GUIDE_APP: pack.app };
   return { args, env, dir, key, live };

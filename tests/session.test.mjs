@@ -37,8 +37,7 @@ describe('a walk on the page, with questions from the bar', { skip }, () => {
 
   test('a question pauses the walk, is answered in the bar, and Continue puts the page back on the step', async () => {
     await askInBar(tab, 'and the refund?');
-    const answered = await shows(tab, /The tea refund is minus 38\.00\./);
-    assert.match(answered.text, /Paused/);
+    const answered = await shows(tab, /Paused[\s\S]*The tea refund is minus 38\.00\./);
     assert.match(answered.text, /You asked: and the refund\?/);
     // the answer opened another item; the step's own item has to be back before the walk goes on
     assert.match((await s.guide('where')).dialog, /Tea refund/);
