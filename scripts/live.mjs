@@ -25,7 +25,7 @@
 // It needs only Node and Playwright, so it can be copied next to any Playwright install.
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createInterface } from 'node:readline';
 import { tmpdir } from 'node:os';
@@ -179,12 +179,19 @@ async function tab() {
       // the browser names each file by a random id; when it is complete, name it as the step asked
       // (noted when it began: the step may be over by the time it ends), or else by its own name
       const names = new Map();
-      session.on('Browser.downloadWillBegin', (event) => stopIfOurs(event) || names.set(event.guid, { name: event.suggestedFilename, as: wanted?.as }));
+      const stopped = new Set();
+      session.on('Browser.downloadWillBegin', (event) => (stopIfOurs(event) ? stopped.add(event.guid) : names.set(event.guid, { name: event.suggestedFilename, as: wanted?.as })));
       session.on('Browser.downloadProgress', (event) => {
+        const folder = liveSession ? downloadsDir : filesDir;
+        // a small file can finish before the cancel reaches the browser: the stopped download is then removed here
+        if (stopped.has(event.guid) && (event.state === 'completed' || event.state === 'canceled')) {
+          stopped.delete(event.guid);
+          rmSync(join(folder, event.guid), { force: true });
+          return;
+        }
         if (event.state !== 'completed' || !names.has(event.guid)) return;
         const { name, as } = names.get(event.guid);
         names.delete(event.guid);
-        const folder = liveSession ? downloadsDir : filesDir;
         const file = join(folder, as ? as + extname(name) : name);
         try {
           renameSync(join(folder, event.guid), file);
