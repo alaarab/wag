@@ -191,6 +191,11 @@ try {
     if (i > 0) await stage.next();
     await stage.to(stage.now + settle, 250);
     const label = `${step.slide + 1}${step.title ? ` ${step.title}` : step.name ? ` ${step.name}` : ''}${step.step >= 0 ? `, step ${step.step + 1}` : ''}`;
+    const slide = shown[step.slide];
+    const textPx = slide.timing?.[slide.steps[step.step]]?.detailText;
+    if (textPx !== undefined && textPx * 390 / deck.width < 12) {
+      add({ level: 'warning', where: label, what: `callout text is only ${(textPx * 390 / deck.width).toFixed(1)}px at phone width (390px). Enlarge the inset or zoom until it reaches 12px.` });
+    }
     for (const item of await stage.page.evaluate(inspect)) add({ ...item, slide: step.slide + 1, step: step.step + 1, where: label });
     // one picture a slide: as it stands after its last step
     if (steps[i + 1]?.slide !== step.slide) {

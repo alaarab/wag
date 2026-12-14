@@ -32,3 +32,25 @@ shot('/sample.png', { title: 'Review', size: [1920, 1080], callouts: [
   { at: [1140, 310, 640, 74], label: 'Published', zoom: 1.3, duration: 2.76 },
 ] })
 ```
+
+## Push in on a detail
+
+Inside a scene, give the inset an absolute zoom. The second move multiplies that zoom by 1.55 over 1.61 s. Allow 1.2 s for reading after it settles. The returned moves reserve that time before the next move.
+
+```ts
+follow(ui, [
+  ...pushIn('.change', { inset: { target: '.phone', zoom: 2.4, duration: 1 } }),
+  { target: '.phone', zoom: 1 },
+])
+```
+
+In a screenshot give each stage its own step in source coordinates. Use absolute zoom values here. The planner guarantees the detail hold even if narration ends early.
+
+```ts
+shot('/review.png', { title: 'Review', size: [1920, 1080], callouts: [
+  { at: [200, 160, 360, 680], label: 'Proposed patch', zoom: 2.4 },
+  { at: [224, 480, 302, 46], label: 'Changed line', detail: true, zoom: 2.4 * 1.55, textPx: 22 },
+] })
+```
+
+Set `textPx` to the original type height in screenshot pixels. Check warns below 12 CSS px on a 390 px wide screen after fitting and zooming. It cannot infer glyph size from pixels when the measurement is omitted.

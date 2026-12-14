@@ -48,3 +48,18 @@ export function follow(layer: HTMLElement, moves: CameraMove[], delay = 0) {
   layer.style.transformOrigin = '0 0';
   return layer.animate(frames, { duration: seconds * 1000, delay: delay * 1000, fill: 'both' });
 }
+
+export interface DetailOptions {
+  zoom?: number;
+  duration?: number;
+  hold?: number;
+  /** Zoom is relative to the original frame. The detail zoom multiplies it. */
+  inset?: CameraMove & { zoom: number };
+}
+
+export function pushIn(target: CameraMove['target'], options: DetailOptions = {}): CameraMove[] {
+  const { inset, zoom = 1.55, duration = 1.61, hold = 1.2 } = options;
+  return [...(inset ? [inset] : []), {
+    target, zoom: (inset?.zoom ?? 1) * zoom, duration, hold: Math.max(1.2, hold),
+  }];
+}
