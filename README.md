@@ -45,22 +45,38 @@ The same decks also play as ordinary slides, and those look like this. A deck is
 
 ## Quick start
 
+Use Node 26, Chromium or Chrome, and FFmpeg with ffprobe. Run `npm ci` in the clone. [Install Piper](#narration) for local narration. Without voice audio the exported lesson is silent.
+
+### Make a narrated tutorial
+
 ```sh
-npm install
-npm run dev                          # http://localhost:5179 lists every deck
-npx wag new my-deck --kind slides    # a whole starter: slides, ad, training or walkthrough
-npx wag check my-deck                # what does not fit, and a picture of every slide
-npx wag produce my-deck              # its voice, a check and its video, in one go
-npm run build                        # a static copy of the player and every deck, in dist/
-npm test
+npx wag new lesson --kind tutorial
+npx wag check lesson --strict
+# Inspect wag-check/lesson/sheet.jpg before rendering.
+npx wag produce lesson --out lesson.mp4
 ```
 
-`npx wag` is every command under one name. Each is also an `npm run` script (`npm run new`, `check`, `make`, `video`, `produce`).
+Edit `decks/lesson.ts` to change the script and screenshot. The [tutorial recipe](docs/tutorial.md) shows how to frame a 2× capture and follow each spoken line. The `training` alias uses the same starter. For a recording that drives a real app, use [walkthrough](#packs).
+
+### Make an ad
+
+```sh
+npx wag new parcel --kind product-demo --format wide
+npx wag check parcel --strict
+# Inspect wag-check/parcel/sheet.jpg.
+npx wag produce parcel --out parcel.mp4
+```
+
+The [product demo](docs/product-demo.md) is a silent 21-second app story with stronger zooms. For a voiced promo with burned captions use `npx wag new promo --kind ad --format tall`, then check and produce `promo`. Keep private material in [WAG_DECKS](#private-decks).
+
+### Commands
+
+Use `npx wag --help` for the command list and `npx wag new --help` for starter options. Run `npm run dev` to preview decks at http://127.0.0.1:5179/ or `npm run build` to write a static copy to `dist/`.
 
 | Command | What it does |
 |---|---|
-| `wag new <name> --kind slides\|ad\|product-demo\|training\|walkthrough` | A new deck from a starter of that kind, in a look of its own. The [product demo](docs/product-demo.md) is silent. Both ad starters take `--format wide\|square\|tall` |
-| `wag check <deck>` | Plays every slide and step and says what does not fit: text bigger than its box, words cut off inside a piece (a figure, a name, a window of code) or running out of its box, text off the canvas, over other text, too faint to read, lines too long to follow. Writes `wag-check/<deck>/sheet.jpg`, every slide on one sheet. Ends with 1 on a problem |
+| `wag new <name> --kind slides\|ad\|product-demo\|tutorial\|training\|walkthrough` | A new deck from a starter of that kind, in a look of its own. The [product demo](docs/product-demo.md) is silent. Both ad starters take `--format wide\|square\|tall` |
+| `wag check <deck>` | Plays every slide and step and says what does not fit: text bigger than its box, words cut off inside a piece (a figure, a name, a window of code) or running out of its box, text off the canvas, over other text, too faint to read, lines too long to follow. Writes `wag-check/<deck>/sheet.jpg`, every slide on one sheet. Exits with 1 on a problem. Add `--strict` to fail on warnings too |
 | `wag make <deck>` | The narration audio, Word handouts and walk |
 | `wag video <deck>` | The deck as an mp4 |
 | `wag produce <deck>` | `make`, `check` and `video` in one go; a problem stops it (`--force` goes on) |
@@ -69,7 +85,7 @@ npm test
 
 **For an AI agent:** [`AGENTS.md`](AGENTS.md) is the guide to making a good deck, ad, training video or walkthrough with wag: the loop, how to write the words, how to make it look good. `skills/wag/` is a skill that points an agent working in another project at it.
 
-Example decks ship with the repo, all about made-up things: `demo` (what slides can do), `looks` (a look made from a word), `guide` (a narrated walkthrough) and `guided` (a deck that drives a made-up page, `public/guide/app.html`). `starters/` holds the four starters.
+Example decks ship with the repo, all about made-up things: `demo` (what slides can do), `looks` (a look made from a word), `guide` (a narrated walkthrough) and `guided` (a deck that drives a made-up page, `public/guide/app.html`). `starters/` holds five starters.
 
 ## A slide
 
@@ -212,9 +228,12 @@ Give a piece a `fill` and a `radius` and it is its own card; `pad` keeps its dra
 
 A deck with narration gets a bar under the slide: Back and Next, play and pause, say again, speed, Auto, Text and Files. Across its top runs a timeline with one mark per spoken line, as wide as the line takes to say; click it to jump. Arrow keys move, Space pauses, `A` switches Auto (it waits about two seconds after each line, and Back turns it off), `C` shows the words.
 
+### Narration
+
 `npm run make <deck>` speaks every line with [Piper](https://github.com/OHF-Voice/piper1-gpl), an offline voice, so the words go nowhere. Without the audio the browser's own voice reads the lines. To set Piper up once:
 
 ```sh
+mkdir -p ~/.local/share/wag-voice/voices
 python3 -m venv ~/.local/share/wag-voice/venv
 ~/.local/share/wag-voice/venv/bin/pip install piper-tts
 ~/.local/share/wag-voice/venv/bin/python -m piper.download_voices en_US-lessac-high --data-dir ~/.local/share/wag-voice/voices

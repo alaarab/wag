@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { browser, built, hasBrowser, repo, scratch, serve, tidy } from './helpers.mjs';
+import { browser, built, freePort, hasBrowser, repo, scratch, serve, tidy } from './helpers.mjs';
 
 const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to one';
 
@@ -19,7 +19,7 @@ describe('wag rehearse with a pack', { skip }, () => {
   const rehearse = async (about) => {
     const home = scratch('pack');
     writeFileSync(join(home, 'pack.json'), JSON.stringify({ app: `${site.origin}/guide`, decks: built, browser: { cdp: there.cdp }, ...about }));
-    const child = spawn(process.execPath, [join(repo, 'bin/wag.mjs'), 'rehearse', home, 'guided'], { stdio: 'ignore' });
+    const child = spawn(process.execPath, [join(repo, 'bin/wag.mjs'), 'rehearse', home, 'guided', '--port', String(await freePort())], { stdio: 'ignore' });
     const code = await new Promise((done) => child.once('exit', done));
     const sessions = join(home, 'sessions');
     const kept = readdirSync(sessions, { withFileTypes: true }).find((entry) => entry.isDirectory()).name;

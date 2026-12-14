@@ -31,6 +31,8 @@ describe('narration by ElevenLabs', () => {
     writeFileSync(join(decks, 'talk.ts'), DECK);
     asked = [];
     server = createServer((req, res) => {
+      // Local service discovery may probe a listening port. Record every synthesis request.
+      if (req.method !== 'POST' && !req.url.startsWith('/v1/')) return res.writeHead(404).end();
       let body = '';
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
@@ -47,7 +49,7 @@ describe('narration by ElevenLabs', () => {
     await tidy();
   });
 
-  const env = () => ({ WAG_TTS: 'elevenlabs', ELEVENLABS_API_KEY: 'k-test', WAG_ELEVENLABS_URL: origin, WAG_ELEVENLABS_VOICE: 'v1' });
+  const env = () => ({ WAG_TTS: 'elevenlabs', ELEVENLABS_API_KEY: 'k-test', WAG_ELEVENLABS_URL: origin, WAG_ELEVENLABS_MODEL: 'eleven_multilingual_v2', WAG_ELEVENLABS_VOICE: 'v1' });
 
   test('each line is sent once with the key, and its audio is kept with its length', async () => {
     const { code } = await make(decks, env());
@@ -65,7 +67,7 @@ describe('narration by ElevenLabs', () => {
   test('a second make with the same voice sends nothing', async () => {
     asked.length = 0;
     assert.equal((await make(decks, env())).code, 0);
-    assert.equal(asked.length, 0);
+    assert.deepEqual(asked.map(a => a.path), []);
   });
 
   test('without a key it stops before sending anything', async () => {
@@ -73,6 +75,6 @@ describe('narration by ElevenLabs', () => {
     const { code, out } = await make(decks, { ...env(), ELEVENLABS_API_KEY: '', WAG_ELEVENLABS_VOICE: 'v2' });
     assert.equal(code, 1);
     assert.match(out, /ELEVENLABS_API_KEY/);
-    assert.equal(asked.length, 0);
+    assert.deepEqual(asked.map(a => a.path), []);
   });
 });

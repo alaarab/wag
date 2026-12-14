@@ -2,7 +2,7 @@
 
 ![The same sample callout with original framing on the left and subtle motion on the right](img/tutorial.webp)
 
-Run these commands from the repository after installing dependencies and [setting up a voice](../README.md#walkthroughs).
+Run these commands from the repository after installing dependencies and [setting up a voice](../README.md#narration).
 
 ```sh
 npx wag new lesson --kind tutorial
@@ -23,6 +23,10 @@ shot('/lesson/inbox.png', {
   ],
 })
 ```
+
+The original example (left) points to a toolbar. The revised lesson (right) shows who owns the two blocking items.
+
+![Sample lesson before and after](img/lesson.webp)
 
 The label doubles as narration unless you set `say`. Match visible names, values and instructions to the captions. Use SRT with the starter so burned captions do not cover the label.
 
