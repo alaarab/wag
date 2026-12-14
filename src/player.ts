@@ -4,12 +4,13 @@
 // their velocity, which is what makes hover feel alive.
 import { animate, createScopedAnimate, frame, mix, motionValue, type MotionValue } from 'motion';
 import './fonts';
+import { frameDevice } from './device';
 import { assetUrl, handoutFile, lineKey, marks, resolve, spoken, type Animatable, type Answers, type Deck, type Download, type Element, type MotionConfig, type Slide } from './scene';
 
-const KEYS = ['x', 'y', 'w', 'h', 'rotate', 'scale', 'opacity', 'radius', 'fontSize', 'draw', 'fill', 'color'] as const satisfies readonly (keyof Animatable)[];
+const KEYS = ['x', 'y', 'w', 'h', 'rotate', 'tiltX', 'tiltY', 'scale', 'opacity', 'radius', 'fontSize', 'draw', 'fill', 'color'] as const satisfies readonly (keyof Animatable)[];
 
 /** Loop motion sits on top of the layout: these are the values that leave it untouched. */
-const NEUTRAL = { dx: 0, dy: 0, rotate: 0, scale: 1, opacity: 1 };
+const NEUTRAL = { dx: 0, dy: 0, rotate: 0, tiltX: 0, tiltY: 0, scale: 1, opacity: 1 };
 type LoopKey = keyof typeof NEUTRAL;
 const LOOP_KEYS = Object.keys(NEUTRAL) as LoopKey[];
 
@@ -904,6 +905,8 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
       Object.assign(film.style, { width: '100%', height: '100%', objectFit: el.fit, borderRadius: 'inherit', display: 'block' });
       node.append(film);
     }
+    const media = el.device && node.querySelector<HTMLElement>('img, video');
+    const frameMedia = el.device && media ? frameDevice(node, media, el.device) : null;
     let stroke: SVGPathElement | null = null;
     if (el.kind === 'path' && el.d) {
       const svg = document.createElementNS(SVG, 'svg');
@@ -931,9 +934,14 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
       const opacity = v('opacity') * loop.opacity.get();
       st.width = `${Math.max(0, v('w'))}px`;
       st.height = `${Math.max(0, v('h'))}px`;
-      st.transform = `translate(${v('x') + loop.dx.get() + drag.x.get()}px, ${v('y') + loop.dy.get() + drag.y.get()}px) rotate(${v('rotate') + loop.rotate.get()}deg) scale(${v('scale') * loop.scale.get()})`;
+      const pitch = v('tiltX') + loop.tiltX.get();
+      const yaw = v('tiltY') + loop.tiltY.get();
+      const distance = el.perspective ?? 2.5 * Math.max(v('w'), v('h'));
+      const tilt = pitch || yaw ? ` perspective(${Math.max(1, distance)}px) rotateX(${pitch}deg) rotateY(${yaw}deg)` : '';
+      st.transform = `translate(${v('x') + loop.dx.get() + drag.x.get()}px, ${v('y') + loop.dy.get() + drag.y.get()}px) rotate(${v('rotate') + loop.rotate.get()}deg) scale(${v('scale') * loop.scale.get()})${tilt}`;
       st.opacity = String(opacity);
-      st.fontSize = `${Math.max(0, v('fontSize'))}px`;
+      if (frameMedia) frameMedia(Math.max(0, v('w')), Math.max(0, v('h')), yaw);
+      else st.fontSize = `${Math.max(0, v('fontSize'))}px`;
       st.color = v('color');
       if (stroke) {
         const drawn = Math.min(1, Math.max(0, v('draw')));
@@ -1268,7 +1276,7 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
       } else if (el.enter && !back) {
         const e = el.enter;
         start = { ...target, x: target.x + (e.dx ?? 0), y: target.y + (e.dy ?? 0) };
-        for (const k of ['opacity', 'scale', 'rotate', 'draw'] as const) if (e[k] !== undefined) start[k] = e[k];
+        for (const k of ['opacity', 'scale', 'rotate', 'tiltX', 'tiltY', 'draw'] as const) if (e[k] !== undefined) start[k] = e[k];
         delay = (e.delay ?? 0) + stage.slide.stagger * order++;
       } else if (morphFrom) {
         start = { ...target, opacity: 0 };

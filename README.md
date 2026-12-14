@@ -67,6 +67,8 @@ npx wag check parcel --strict
 npx wag produce parcel --out parcel.mp4
 ```
 
+Use [device staging](docs/device.md) to tilt a screenshot or recording on a phone, tablet or laptop.
+
 The [product demo](docs/product-demo.md) is a silent 21-second app story with stronger zooms. For a voiced promo with burned captions use `npx wag new promo --kind ad --format tall`, then check and produce `promo`. Keep private material in [WAG_DECKS](#private-decks).
 
 ### Commands

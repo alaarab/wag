@@ -27,6 +27,8 @@ The [starter](../starters/product-demo.ts) runs without media. Its fictional del
 | 12–18.5 | Can I verify it? | Reveal the status and time, pan to the receipt, return. |
 | 18.5–21 | What should I do? | One legible next step, fully visible for at least two seconds. |
 
+Use [device staging](device.md) to tilt a screenshot or recording on a phone, tablet or laptop.
+
 ## Replace the sample with real screens
 
 Use an isolated seed or a demo tenant. Capture the list, filtered row, control and resulting record in the same browser at the same scale. Keep screenshots under `$WAG_DECKS/public/parcel/`. Inspect each for personal information, addresses and unrelated tabs. Never commit these assets to an example.
