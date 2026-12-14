@@ -15,6 +15,7 @@ const TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.mp3': 'audio/mpeg',
   '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.json': 'application/json',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -43,6 +44,24 @@ function outsideDecks(): Plugin {
         if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) return next();
         // a practice page can stand at an address with no extension, the way an app's pages do
         res.setHeader('Content-Type', extname(file) ? (TYPES[extname(file)] ?? 'application/octet-stream') : 'text/html');
+        // Chromium needs byte ranges to seek external captures on the recording clock.
+        if (TYPES[extname(file)]?.startsWith('video/')) {
+          const size = statSync(file).size;
+          res.setHeader('Accept-Ranges', 'bytes');
+          const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+          if (range) {
+            const start = Number(range[1]);
+            const end = Math.min(size - 1, range[2] ? Number(range[2]) : size - 1);
+            if (start > end) {
+              res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
+              return;
+            }
+            res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+            createReadStream(file, { start, end }).pipe(res);
+            return;
+          }
+          res.setHeader('Content-Length', size);
+        }
         createReadStream(file).pipe(res);
       });
     },

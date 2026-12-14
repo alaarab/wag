@@ -6,6 +6,7 @@
 // complete layout: the web player springs between layouts, and an exporter can turn each one
 // into its own PowerPoint slide.
 
+import type { DeviceFrame } from './device';
 import { FORMATS, type Format } from './layout';
 import type { createScopedAnimate } from 'motion';
 
@@ -26,6 +27,8 @@ export interface Animatable {
   w: number;
   h: number;
   rotate: number;
+  tiltX: number;
+  tiltY: number;
   scale: number;
   opacity: number;
   radius: number;
@@ -45,6 +48,8 @@ export interface Enter {
   opacity?: number;
   scale?: number;
   rotate?: number;
+  tiltX?: number;
+  tiltY?: number;
   draw?: number;
   /** seconds, added to the slide's stagger */
   delay?: number;
@@ -52,13 +57,15 @@ export interface Enter {
 
 /**
  * Motion that repeats for as long as the slide is showing, on top of whatever layout the
- * element is in. Each list is a set of keyframes: dx, dy and rotate are added to the layout,
+ * element is in. Each list is a set of keyframes: dx, dy, tiltX, tiltY and rotate are added to the layout,
  * scale and opacity multiply it.
  */
 export interface Loop {
   dx?: number[];
   dy?: number[];
   rotate?: number[];
+  tiltX?: number[];
+  tiltY?: number[];
   scale?: number[];
   opacity?: number[];
   /** seconds for one pass, default 2 */
@@ -172,6 +179,8 @@ export interface Element {
   base: Animatable;
   text?: string;
   src?: string;
+  device?: DeviceFrame;
+  perspective?: number;
   /** SVG path data, in the element's own box at its base size */
   d?: string;
   /** builds a scene's contents, each time its slide appears */
@@ -554,6 +563,8 @@ interface Draft extends Omit<Element, 'id' | 'hover' | 'press'> {
 function draft(kind: Kind, o: ElementOptions, defaults: Partial<Animatable>, extra: Partial<Draft> = {}): Draft {
   const base: Animatable = {
     rotate: 0,
+    tiltX: 0,
+    tiltY: 0,
     scale: 1,
     opacity: 1,
     radius: 0,
@@ -621,6 +632,14 @@ export const text = (content: string, o: ElementOptions): Draft =>
   draft('text', { align: 'left', valign: 'top', ...o }, {}, { text: content });
 
 export const image = (src: string, o: ElementOptions): Draft => draft('image', o, {}, { src });
+
+/** Stage a screenshot or recording. The box describes the visible screen, excluding the frame. */
+export function device(src: string, options: ElementOptions & DeviceFrame & { media?: 'image' | 'video'; perspective?: number }) {
+  const { preset, reflection, depth, media = 'image', perspective, ...layer } = options;
+  return draft(media, layer, { tiltX: -5, tiltY: -14 }, {
+    src, device: { preset, reflection, depth }, perspective,
+  });
+}
 
 /** A video file. It starts from the beginning when its slide appears and stops when the slide leaves. */
 export const video = (src: string, o: ElementOptions): Draft => draft('video', o, {}, { src });

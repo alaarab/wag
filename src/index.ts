@@ -7,4 +7,5 @@ export * from './fresh';
 export * from './layout';
 export * from './headline';
 export * from './camera';
+export type { DeviceFrame } from './device';
 export * from './cues';
