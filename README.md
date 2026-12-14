@@ -199,7 +199,7 @@ Ready-made things that move. Each is one call, sits in a slide the way a box doe
 | `code(source, { file })` | A window of code that types itself, coloured as it goes |
 | `flow(nodes, links)` | Boxes joined by lines, with pulses running along them |
 | `ticker([…])` | Words passing by in a row that never ends |
-| `pointer([{ x, y, click }])` | A cursor that travels and clicks |
+| `pointer([{ x, y, click }])` | [A cursor that glides and presses](docs/press.md) |
 | `confetti()` | A burst when the slide arrives |
 | `icon(siGithub)`, `icon(Check)` | A logo from [simple-icons](https://simpleicons.org) that pops in, or an icon from [lucide](https://lucide.dev) that draws itself. Import each one from its package, so only the icons a deck uses are in it |
 | `scribble('circle')` | A hand-drawn ring, underline, box, arrow, cross or tick ([rough.js](https://roughjs.com)) that draws itself over whatever is under its box. `seed` keeps it the same in every video |

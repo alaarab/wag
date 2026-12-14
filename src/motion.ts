@@ -15,6 +15,7 @@
 //   confetti(…)         a burst when the slide arrives
 //   icon(siGithub, …)   a logo (simple-icons) or an icon (lucide) that pops in or draws itself
 //   scribble('circle')  a hand-drawn ring, underline, box, arrow, cross or tick (rough.js) that draws itself
+import { pressPath, type PressStop } from './press';
 import rough from 'roughjs';
 import { scene, type ElementOptions, type SceneContext, type slide } from './scene';
 import { dark, fade, type Theme } from './theme';
@@ -511,24 +512,17 @@ export function ticker(items: string[], o: TickerOptions): Draft {
 
 // ---------- showing how something is used ----------
 
-export interface PointerStop {
-  x: number;
-  y: number;
-  /** click here */
-  click?: boolean;
-  /** seconds to stay here before moving on (default 0.5) */
-  wait?: number;
-}
+export type PointerStop = PressStop;
 
 export interface PointerOptions extends Placed {
+  style?: 'press' | 'ripple';
   delay?: number;
   /** go round again after the last stop (default true) */
   again?: boolean;
 }
 
 /**
- * A cursor that travels from stop to stop and clicks where it is told to, with a ripple at each
- * click. It is decoration laid over a slide, so the real pointer still reaches what is underneath.
+ * A cursor that travels from stop to stop and clicks where it is told to, pressing once per click. It is decoration laid over a slide, so the real pointer still reaches what is underneath.
  */
 export function pointer(stops: PointerStop[], o: PointerOptions): Draft {
   const t = o.theme ?? dark;
@@ -539,6 +533,10 @@ export function pointer(stops: PointerStop[], o: PointerOptions): Draft {
       <svg class="arrow" viewBox="0 0 24 24" style="position:absolute;left:0;top:0;width:30px;height:30px;margin:-3px 0 0 -6px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));opacity:0"><path d="M5 2.5v17.2l4.7-4.4 3 6.9 2.9-1.3-3-6.8h6.4z" fill="${t.ink}" stroke="${t.bg}" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
     const arrow = root.querySelector('.arrow')!;
     const ripple = root.querySelector('.ripple')!;
+    if (o.style !== 'ripple') {
+      ripple.remove();
+      return pressPath(root.parentElement!, arrow, stops, o.delay ?? 0.6, o.again ?? true);
+    }
     let stopped = false;
     const pause = (seconds: number) => new Promise<void>((done) => window.setTimeout(done, seconds * 1000));
     void (async () => {
