@@ -192,6 +192,10 @@ try {
     await stage.to(stage.now + settle, 250);
     const label = `${step.slide + 1}${step.title ? ` ${step.title}` : step.name ? ` ${step.name}` : ''}${step.step >= 0 ? `, step ${step.step + 1}` : ''}`;
     const slide = shown[step.slide];
+    if (slide.ctaAfter !== undefined && step.step === slide.steps.length - 1) {
+      const visible = step.until - step.from - slide.ctaAfter;
+      if (visible < 2 - 1e-6) add({ level: 'warning', where: label, what: `CTA has ${Math.max(0, visible).toFixed(2)}s fully visible. Allow at least 2s with ctaHold().` });
+    }
     const textPx = slide.timing?.[slide.steps[step.step]]?.detailText;
     if (textPx !== undefined && textPx * 390 / deck.width < 12) {
       add({ level: 'warning', where: label, what: `callout text is only ${(textPx * 390 / deck.width).toFixed(1)}px at phone width (390px). Enlarge the inset or zoom until it reaches 12px.` });

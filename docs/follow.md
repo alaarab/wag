@@ -54,3 +54,22 @@ shot('/review.png', { title: 'Review', size: [1920, 1080], callouts: [
 ```
 
 Set `textPx` to the original type height in screenshot pixels. Check warns below 12 CSS px on a 390 px wide screen after fitting and zooming. It cannot infer glyph size from pixels when the measurement is omitted.
+
+## Stay for the result
+
+Reveal two status rows 0.58 s apart. Start a 2.19 s pan to 1.36× when both are visible, hold 1.2 s and ease home over 1.84 s. In a scene with a full-size `ui` layer use
+
+```ts
+const start = revealRows(ui.querySelectorAll('.status'), 0.2)
+follow(ui, outcome('.receipt'), start)
+```
+
+Give that silent slide `hold: 7`. On the last slide, reserve two full seconds once the command settles, even when a voice line is short.
+
+```ts
+slide({ title: 'Install', ...ctaHold(0.8) }, [
+  text('Install the sample', { ...page('wide'), enter: arrive(t), fontSize: 72 }),
+])
+```
+
+For a manual schedule use `ctaAfter: 0.8` alone. Check warns when the last step has less than two seconds left at that point. Measure the entrance including any transition. Set `video.tail: 0` for an exact edit without the usual extra half second.

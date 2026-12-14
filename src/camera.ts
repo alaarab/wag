@@ -63,3 +63,21 @@ export function pushIn(target: CameraMove['target'], options: DetailOptions = {}
     target, zoom: (inset?.zoom ?? 1) * zoom, duration, hold: Math.max(1.2, hold),
   }];
 }
+
+/** Reveal status rows in order. Return the time when the last one has settled. */
+export function revealRows(rows: Iterable<Element>, delay = 0, gap = 0.58, duration = 0.32) {
+  let end = delay;
+  for (const [i, row] of Array.from(rows).entries()) {
+    const start = delay + i * gap;
+    row.animate([{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: '0 0' }],
+      { delay: start * 1000, duration: duration * 1000, fill: 'both', easing: 'ease-out' });
+    end = start + duration;
+  }
+  return end;
+}
+
+/** Follow the outcome and then return to the starting frame. */
+export function outcome(target: CameraMove['target'], options: Omit<CameraMove, 'target'> & { back?: number } = {}): CameraMove[] {
+  const { back = 1.84, zoom = 1.36, duration = 2.19, hold = 1.2, easing } = options;
+  return [{ target, zoom, duration, hold, easing }, { target, zoom: 1, duration: back, easing }];
+}
