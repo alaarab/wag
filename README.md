@@ -59,7 +59,7 @@ npm test
 
 | Command | What it does |
 |---|---|
-| `wag new <name> --kind slides\|ad\|training\|walkthrough` | A new deck from a starter of that kind, in a look of its own, with narration. An ad takes `--format wide\|square\|tall` |
+| `wag new <name> --kind slides\|ad\|product-demo\|training\|walkthrough` | A new deck from a starter of that kind, in a look of its own. The [product demo](docs/product-demo.md) is silent. Both ad starters take `--format wide\|square\|tall` |
 | `wag check <deck>` | Plays every slide and step and says what does not fit: text bigger than its box, words cut off inside a piece (a figure, a name, a window of code) or running out of its box, text off the canvas, over other text, too faint to read, lines too long to follow. Writes `wag-check/<deck>/sheet.jpg`, every slide on one sheet. Ends with 1 on a problem |
 | `wag make <deck>` | The narration audio, Word handouts and walk |
 | `wag video <deck>` | The deck as an mp4 |

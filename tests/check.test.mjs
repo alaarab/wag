@@ -17,12 +17,17 @@ const run = (script, args, decks, cwd) =>
 describe('starters and the check', { skip }, () => {
   after(tidy);
 
-  const starters = [['slides', 'wide'], ['ad', 'wide'], ['ad', 'square'], ['ad', 'tall'], ['training', 'wide'], ['walkthrough', 'wide']];
+  const starters = [['slides', 'wide'], ['ad', 'wide'], ['ad', 'square'], ['ad', 'tall'], ['product-demo', 'wide'], ['product-demo', 'tall'], ['training', 'wide'], ['walkthrough', 'wide']];
   for (const [kind, format] of starters) {
     test(`a new ${kind} deck (${format}) has nothing out of place, and a picture of every slide`, async () => {
       const dir = scratch(`new-${kind}-${format}`);
       const made = await run('new.mjs', ['my-deck', '--kind', kind, '--format', format], dir, dir);
       assert.equal(made.code, 0, made.out);
+      if (kind === 'product-demo') {
+        const assets = await run('make.mjs', ['my-deck'], dir, dir);
+        assert.equal(assets.code, 0, assets.out);
+        assert.ok(existsSync(join(dir, 'public/my-deck/wag.json')));
+      }
       const checked = await run('check.mjs', ['my-deck', '--out', join(dir, 'wag-check/my-deck')], dir, dir);
       assert.equal(checked.code, 0, checked.out);
       assert.match(checked.out, /Nothing out of place/);

@@ -13,3 +13,5 @@ slide({ title: 'Read the proof' }, [
 ```
 
 Press is the default. Set `style: 'ripple'` for the original looping ripple animation with its 0.85 s travel at every stop, including the first.
+
+For a one-shot press use `arrowSize: 52, again: false, fadeOnRelease: true` to make the cursor visible on a wide demo and fade it over 0.18 s on release. The default size is 30 deck pixels.

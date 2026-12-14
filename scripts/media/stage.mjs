@@ -84,7 +84,8 @@ export async function openStage(where, { size = 1080, look } = {}) {
   const browserPath = findBrowser();
   if (!browserPath) throw new Error('No Chromium found: install one, or set WAG_BROWSER to its path.');
   // vite says nothing itself: a deck that does not load is reported by whoever opened the stage
-  const vite = await createServer({ root: repo, server: { port: 0, host: '127.0.0.1' }, logLevel: 'silent' });
+  // A recording must keep its original deck even if a file changes mid-frame.
+  const vite = await createServer({ root: repo, server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'silent' });
   await vite.listen();
   let browser;
   try {

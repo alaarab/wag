@@ -8,11 +8,12 @@ export interface PressStop {
 }
 
 /** Animate the cursor and the pressed controls on the same clock. */
-export function pressPath(scope: HTMLElement, arrow: Element, stops: PressStop[], delay: number, again: boolean) {
+export function pressPath(scope: HTMLElement, arrow: Element, stops: PressStop[], delay: number, again: boolean, fade = false) {
   if (!stops.length) return;
   const frames: Keyframe[] = [];
   const controls = new Map<Element, Keyframe[]>();
   let time = 0;
+  let released = 0;
   for (const [i, stop] of stops.entries()) {
     const transform = `translate(${stop.x}px, ${stop.y}px)`;
     if (i) time += 1.04;
@@ -27,6 +28,7 @@ export function pressPath(scope: HTMLElement, arrow: Element, stops: PressStop[]
         keys.push({ filter: `brightness(${brightness})`, offset: time + at });
       }
       time += 0.29;
+      released = time;
     }
     time += stop.wait ?? 0.5;
     frames.push({ transform, offset: time, easing: 'cubic-bezier(.5,0,.2,1)' });
@@ -41,5 +43,9 @@ export function pressPath(scope: HTMLElement, arrow: Element, stops: PressStop[]
   play(arrow, frames);
   for (const [button, path] of controls) play(button, path);
   animations.push(arrow.animate({ opacity: [0, 1] }, { duration: 180, delay: delay * 1000, fill: 'both' }));
+  if (fade && !again) {
+    const end = stops.at(-1)?.click ? released : time;
+    animations.push(arrow.animate({ opacity: [1, 0] }, { duration: 180, delay: (delay + end) * 1000, fill: 'forwards' }));
+  }
   return () => animations.forEach(a => a.cancel());
 }
