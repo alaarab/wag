@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const KINDS = { slides: 'a deck of slides', ad: 'a short ad or promo', 'product-demo': 'a silent product demo ad', training: 'a narrated lesson', walkthrough: 'a walkthrough of a real app' };
+const KINDS = { slides: 'a deck of slides', ad: 'a short ad or promo', 'product-demo': 'a silent product demo ad', training: 'a narrated lesson', tutorial: 'alias for training', walkthrough: 'a walkthrough of a real app' };
 const { values: o, positionals } = parseArgs({ allowPositionals: true, options: { kind: { type: 'string', default: 'slides' }, format: { type: 'string', default: 'wide' } } });
 const name = positionals[0];
 const usage = `Usage: npm run new <name> [-- --kind ${Object.keys(KINDS).join('|')}] [--format wide|square|tall]\n${Object.entries(KINDS).map(([kind, what]) => `  ${kind.padEnd(12)} ${what}`).join('\n')}`;
@@ -15,7 +15,8 @@ if (!name || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
   console.error(`${usage}\nThe name is lowercase letters, digits and dashes, for example: q4-pitch`);
   process.exit(1);
 }
-if (!KINDS[o.kind] || !['wide', 'square', 'tall'].includes(o.format)) {
+if (o.kind === 'tutorial') o.kind = 'training';
+if (!Object.hasOwn(KINDS, o.kind) || !['wide', 'square', 'tall'].includes(o.format)) {
   console.error(usage);
   process.exit(1);
 }

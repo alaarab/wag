@@ -421,7 +421,7 @@ async function guard(found) {
 }
 
 /** Runs in the page: a ring that follows an element, with a line of words under or over it. */
-function ringInPage(el, [note, tone]) {
+function ringInPage(el, [note, tone, subtle]) {
   window.__wagClear?.();
   // a modal <dialog> is drawn over everything outside it, so a ring for something inside one has to live inside it too
   const host = el.closest('dialog:modal') ?? document.documentElement;
@@ -441,7 +441,23 @@ function ringInPage(el, [note, tone]) {
   const words = make(`position:fixed;box-sizing:border-box;max-width:min(560px,80vw);background:linear-gradient(180deg,rgba(28,25,42,.96),rgba(14,13,22,.97));color:#f6f4ff;border:1px solid rgba(255,255,255,.09);border-left:3px solid ${tone};border-radius:12px;padding:12px 16px;font:500 16px/1.45 "Geist Variable",Geist,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;letter-spacing:-.005em;box-shadow:0 24px 50px -20px rgba(0,0,0,.8),0 0 0 1px rgba(0,0,0,.3);backdrop-filter:blur(12px);pointer-events:none;z-index:2147483647`);
   words.textContent = note || '';
   if (!note) words.style.display = 'none';
-  if (still) pulse.style.display = 'none';
+  // The bar and ring live outside the body. Leave modal dialogs and transformed apps alone.
+  if (subtle && !still && host === document.documentElement && document.body.contains(el)
+      && getComputedStyle(document.body).transform === 'none') {
+    const r = el.getBoundingClientRect();
+    const body = document.body.getBoundingClientRect();
+    const origin = (size, start, span) => Math.max(0, Math.min(size, start + span / 2));
+    const x = origin(innerWidth, r.left, r.width) - body.left;
+    const y = origin(innerHeight, r.top, r.height) - body.top;
+    const zoom = Math.min(1.12, innerWidth / (r.width + 24), innerHeight / (r.height + 24));
+    if (zoom > 1) {
+      const camera = document.body.animate(
+        { transformOrigin: [`${x}px ${y}px`, `${x}px ${y}px`], transform: ['scale(1)', `scale(${zoom})`] },
+        { duration: 2200, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+      window.__wagCamera = camera;
+    }
+  }
+  if (still || subtle) pulse.style.display = 'none';
   else {
     pulse.animate([{ transform: 'scale(1)', opacity: 0.8 }, { transform: 'scale(1.08)', opacity: 0 }], { duration: 1600, iterations: Infinity, easing: 'cubic-bezier(.2,.7,.3,1)' });
     ring.animate([{ opacity: 0, transform: 'scale(1.12)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
@@ -464,6 +480,8 @@ function ringInPage(el, [note, tone]) {
   };
   window.__wagClear = () => {
     live = false;
+    window.__wagCamera?.cancel();
+    window.__wagCamera = undefined;
     ring.remove();
     pulse.remove();
     words.remove();
@@ -480,11 +498,31 @@ async function ring(target, note, tone = '#8ab4ff') {
     throw new Error(/Timeout/.test(error.message) ? `"${words(target)}" did not show on the page${within} within 6 seconds.` : error.message);
   });
   await found.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
-  await found.evaluate(ringInPage, [note ?? '', tone]);
+  await found.evaluate(ringInPage, [note ?? '', tone, filming?.preset === 'subtle']);
   return found;
 }
 
-const clear = () => page?.evaluate(() => window.__wagClear?.()).catch(() => {});
+const clear = () => page?.evaluate(async () => {
+  const camera = window.__wagCamera;
+  if (camera && camera.currentTime > 0) {
+    camera.playbackRate = -2;
+    camera.play();
+    await camera.finished.catch(() => {});
+  }
+  window.__wagClear?.();
+}).catch(() => {});
+
+async function showControl(found, wait, press = false) {
+  if (filming?.preset !== 'subtle') return watched(wait);
+  await found.evaluate(async (el, press) => {
+    const camera = window.__wagCamera;
+    if (!camera) return;
+    await camera.finished.catch(() => {});
+    if (camera !== window.__wagCamera || !el.isConnected || !press) return;
+    await el.animate({ filter: ['brightness(1)', 'brightness(.93)', 'brightness(1)'] },
+      { duration: 290 }).finished.catch(() => {});
+  }, press);
+}
 
 async function holds(expect) {
   if (expect.url && !page.url().includes(expect.url)) return false;
@@ -580,7 +618,7 @@ async function act(action, base) {
     }
     const found = await ring(action.click);
     await guard(found);
-    await watched(700);
+    await showControl(found, 700, true);
     await clear();
     if ((await found.evaluate((el) => el.tagName)) === 'OPTION') {
       // a choice in a list is picked, not clicked: a click on it does nothing in most browsers
@@ -597,7 +635,7 @@ async function act(action, base) {
     mayActHere('choose');
     const found = await ring(action.from);
     await guard(found);
-    await watched(500);
+    await showControl(found, 500);
     await clear();
     // picking only changes what is shown: a list that sends anything but a read when it is picked from is stopped, as a click is
     await lookOnly(async () => {
@@ -614,7 +652,7 @@ async function act(action, base) {
     const box = await found.evaluate((el) => ({ tag: el.tagName, type: (el.getAttribute('type') ?? 'text').toLowerCase(), editable: el.isContentEditable, shut: Boolean(el.disabled || el.readOnly) }));
     const text = box.tag === 'TEXTAREA' || box.editable || (box.tag === 'INPUT' && ['text', 'search', 'number', 'tel'].includes(box.type));
     if (!text || box.shut) throw new Refused(`${words(action.into)} is not a text box the guide may type in. That one is yours.`);
-    await watched(500);
+    await showControl(found, 500);
     await clear();
     // typing only fills the box; a page that saves as you type is stopped like any other send
     await lookOnly(() => found.fill(action.fill));
@@ -1305,7 +1343,7 @@ const commands = {
    * width x height. `on: false` stops and gives the pictures with the second each was drawn
    * (seconds since 1970, from this machine's clock).
    */
-  async film({ on, folder, width = 1920, height = 1080 }) {
+  async film({ on, preset, folder, width = 1920, height = 1080 }) {
     if (on) {
       if (filming) return { ok: false, why: 'already filming' };
       if (!folder) return { ok: false, why: 'no folder to film into' };
@@ -1313,12 +1351,13 @@ const commands = {
       mkdirSync(folder, { recursive: true });
       await page.setViewportSize({ width, height });
       const cdp = await page.context().newCDPSession(page);
-      filming = { cdp, folder, frames: [], sizes: new Set() };
+      filming = { cdp, preset, folder, frames: [], sizes: new Set() };
+      const recording = filming;
       cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
-        const file = join(folder, `${String(filming.frames.length + 1).padStart(6, '0')}.jpg`);
+        const file = join(folder, `${String(recording.frames.length + 1).padStart(6, '0')}.jpg`);
         writeFileSync(file, Buffer.from(data, 'base64'));
-        filming.frames.push({ file, t: metadata.timestamp });
-        filming.sizes.add(`${metadata.deviceWidth}x${metadata.deviceHeight}`);
+        recording.frames.push({ file, t: metadata.timestamp });
+        recording.sizes.add(`${metadata.deviceWidth}x${metadata.deviceHeight}`);
         void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
       });
       await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, maxWidth: width, maxHeight: height, everyNthFrame: 1 });
@@ -1326,6 +1365,7 @@ const commands = {
     }
     if (!filming) return { ok: false, why: 'nothing is being filmed' };
     const done = filming;
+    if (done.preset === 'subtle') await clear();
     filming = null;
     await done.cdp.send('Page.stopScreencast').catch(() => {});
     await done.cdp.detach().catch(() => {});

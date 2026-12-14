@@ -463,6 +463,8 @@ export interface DeckOptions {
   pronounce?: Record<string, string>;
   /** the app a guided deck drives: `go` addresses are added to it. The bridge can be pointed elsewhere for a rehearsal. */
   app?: string;
+  /** Camera for filmed guide actions. Live sessions always leave the page at its original size. */
+  filmPreset?: 'subtle' | 'off';
   /**
    * The canvas, by name: 'wide' (1280 x 720, the default), 'square' (1080 x 1080) or 'tall'
    * (720 x 1280, for a phone). `width` and `height` set any other size.
@@ -494,6 +496,8 @@ export interface Deck {
   auto: boolean;
   pronounce: Record<string, string>;
   app?: string;
+  /** Camera for filmed guide actions. Live sessions always leave the page at its original size. */
+  filmPreset?: 'subtle' | 'off';
   width: number;
   height: number;
   voice?: VoiceChoice;
@@ -749,6 +753,7 @@ export function deck(options: DeckOptions, slides: Slide[]): Deck {
     assets: options.assets?.replace(/\/$/, ''),
     auto: options.auto ?? false,
     pronounce: options.pronounce ?? {},
+    filmPreset: options.filmPreset,
     app: options.app?.replace(/\/$/, ''),
     width: options.width ?? FORMATS[options.format ?? 'wide'].width,
     height: options.height ?? FORMATS[options.format ?? 'wide'].height,

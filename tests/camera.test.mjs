@@ -46,3 +46,20 @@ test('status rows precede the outcome pan and the return to overview', () => {
   assert.equal(Math.round(end * 1000), 1000);
   assert.deepEqual(outcome('aside').map(m => [m.zoom, m.duration]), [[1.36, 2.19], [1, 1.84]]);
 });
+
+test('subtle moves ease slowly, hold the answer, and allow explicit overrides', () => {
+  const layer = {
+    clientWidth: 400, clientHeight: 200, parentElement: { style: {} }, style: {},
+    getBoundingClientRect: () => ({ width: 400, height: 200 }),
+    animate: (frames, timing) => ({ frames, timing }),
+  };
+  const target = [20, 30, 10, 10];
+  const { frames, timing } = follow(layer, [{ target, preset: 'subtle' }]);
+  assert.match(frames[1].transform, /scale\(1.15\)/);
+  assert.equal(frames[0].easing, 'cubic-bezier(0.4,0,0.2,1)');
+  assert.equal(timing.duration, 2400);
+  assert.equal(pushIn(target, { preset: 'subtle' })[0].zoom, 1.18);
+  assert.equal(pushIn(target, { preset: 'subtle', zoom: 1.1 })[0].zoom, 1.1);
+  const [result, back] = outcome(target, { preset: 'subtle' });
+  assert.deepEqual([result.zoom, result.duration, result.hold, back.zoom, back.duration], [1.15, 2.6, 2, 1, 2.4]);
+});

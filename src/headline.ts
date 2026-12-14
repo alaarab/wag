@@ -1,4 +1,7 @@
+import type { MotionPreset } from './camera';
+
 export interface HeadlineOptions {
+  preset?: MotionPreset;
   delay?: number;
   dim?: number;
   blur?: number;
@@ -19,7 +22,10 @@ export interface HeadlineOptions {
 /** Two full-size screen layers inside a stationary viewport. Animate cameras on their children. */
 export function headlineChange(root: HTMLElement, before: HTMLElement, after: HTMLElement, line: string, options: HeadlineOptions = {}) {
   const { delay = 0, dim = 0.42, blur = 9, soften = 0.81, rise = 6, wordBlur = 6,
-    stagger = 0.127, reveal = 0.71, swapAt = 0.58, swap = 0.58, hold = 0.3, fade = 0.41 } = options;
+    stagger = 0.127, reveal = 0.71, swapAt = 0.58, swap = 0.58, hold = 0.3, fade = 0.41 } =
+    options.preset === 'subtle'
+      ? { blur: 0, wordBlur: 0, rise: 0, stagger: 0, soften: 1, reveal: 0.9, swap: 0.85, fade: 0.6, ...options }
+      : options;
   const words = line.trim().split(/\s+/);
   const out = Math.max(soften, swapAt + swap, (words.length - 1) * stagger + reveal) + hold;
   const duration = out + fade;

@@ -1,4 +1,4 @@
-import { pushIn, cameraFrame, settleCurve, type Curve } from './camera';
+import { pushIn, cameraFrame, settleCurve, subtleCurve, type MotionPreset, type Curve } from './camera';
 // Ready-made slides for walkthroughs. Each one is an ordinary slide made of the same boxes,
 // text and states as any other, so the player and the exporter need to know nothing about them.
 import { aurora } from './motion';
@@ -135,6 +135,7 @@ export interface Callout {
 }
 
 export interface ShotOptions {
+  preset?: MotionPreset;
   name?: string;
   title: string;
   /** shown under the picture until the first callout */
@@ -159,10 +160,13 @@ export interface ShotOptions {
  */
 export function shot(src: string, o: ShotOptions): Slide {
   const t = o.theme ?? dark;
+  const subtle = o.preset === 'subtle';
   const callouts = o.callouts.map(c => {
-    if (!c.detail) return c;
-    const [move] = pushIn(c.at, c);
-    return { ...c, zoom: move.zoom, duration: move.duration, hold: move.hold };
+    if (!c.detail && !subtle) return c;
+    const [move] = pushIn(c.at, { ...c, preset: o.preset });
+    return { ...c, duration: move.duration, hold: move.hold,
+      zoom: c.zoom ?? (subtle ? undefined : move.zoom),
+      easing: c.easing ?? (subtle ? subtleCurve : settleCurve) };
   });
   const top = 60;
   const bottom = 64;
@@ -203,7 +207,9 @@ export function shot(src: string, o: ShotOptions): Slide {
   callouts.forEach((c, i) => {
     const tone = c.issue ? t.warn : t.accent;
     const [, , rw, rh] = c.at;
-    const most = Math.min((view.w * 0.72) / (rw * fit), (view.h * 0.62) / (rh * fit), 2.2);
+    const most = subtle
+      ? Math.min(view.w * 0.94 / (rw * fit), view.h * 0.94 / (rh * fit), c.detail ? 1.18 : 1.15)
+      : Math.min(view.w * 0.72 / (rw * fit), view.h * 0.62 / (rh * fit), 2.2);
     const near = place(Math.max(1, c.zoom ?? most), c.at);
     detailText.push(c.textPx === undefined ? undefined : c.textPx * near.k);
     const ring = ringAt(near, c.at);

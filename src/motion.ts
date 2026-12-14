@@ -515,6 +515,7 @@ export function ticker(items: string[], o: TickerOptions): Draft {
 export type PointerStop = PressStop;
 
 export interface PointerOptions extends Placed {
+  preset?: import('./camera').MotionPreset;
   style?: 'press' | 'ripple';
   /** Arrow size in deck pixels (30). */
   arrowSize?: number;
@@ -541,7 +542,8 @@ export function pointer(stops: PointerStop[], o: PointerOptions): Draft {
     const ripple = root.querySelector('.ripple')!;
     if (o.style !== 'ripple') {
       ripple.remove();
-      return pressPath(root.parentElement!, arrow, stops, o.delay ?? 0.6, o.again ?? true, o.fadeOnRelease);
+      const subtle = o.preset === 'subtle';
+      return pressPath(root.parentElement!, arrow, stops, o.delay ?? 0.6, o.again ?? !subtle, o.fadeOnRelease ?? subtle, o.preset);
     }
     let stopped = false;
     const pause = (seconds: number) => new Promise<void>((done) => window.setTimeout(done, seconds * 1000));

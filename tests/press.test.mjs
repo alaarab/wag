@@ -29,3 +29,12 @@ test('optional fade begins at release without waiting out the last stop', () => 
   assert.equal(calls.at(-1).delay, 590);
   assert.equal(calls.at(-1).fill, 'forwards');
 });
+
+test('subtle press applies a small dip to both cursor and control', () => {
+  const calls = [];
+  const animate = frames => calls.push(frames);
+  pressPath({ querySelector: () => ({ animate }) }, { animate },
+    [{ x: 0, y: 0, click: true, target: 'button' }], 0, false, true, 'subtle');
+  assert.match(calls[0][2].transform, /scale\(0.96\)/);
+  assert.equal(calls[1][1].filter, 'brightness(0.93)');
+});
