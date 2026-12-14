@@ -43,6 +43,7 @@ if (!deck.assets) {
   process.exit(1);
 }
 const out = join(pub, deck.assets);
+mkdirSync(out, { recursive: true });
 const made = existsSync(join(out, 'wag.json')) ? JSON.parse(readFileSync(join(out, 'wag.json'), 'utf8')) : {};
 
 // ---- narration audio -------------------------------------------------------------------------

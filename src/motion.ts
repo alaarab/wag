@@ -516,6 +516,10 @@ export type PointerStop = PressStop;
 
 export interface PointerOptions extends Placed {
   style?: 'press' | 'ripple';
+  /** Arrow size in deck pixels (30). */
+  arrowSize?: number;
+  /** Fade away on release for a one-shot press. */
+  fadeOnRelease?: boolean;
   delay?: number;
   /** go round again after the last stop (default true) */
   again?: boolean;
@@ -531,11 +535,13 @@ export function pointer(stops: PointerStop[], o: PointerOptions): Draft {
     root.innerHTML = `
       <i class="ripple" style="position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px;border-radius:50%;border:2px solid ${hues(t)[1] ?? t.accent};opacity:0"></i>
       <svg class="arrow" viewBox="0 0 24 24" style="position:absolute;left:0;top:0;width:30px;height:30px;margin:-3px 0 0 -6px;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));opacity:0"><path d="M5 2.5v17.2l4.7-4.4 3 6.9 2.9-1.3-3-6.8h6.4z" fill="${t.ink}" stroke="${t.bg}" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
-    const arrow = root.querySelector('.arrow')!;
+    const arrow = root.querySelector<SVGSVGElement>('.arrow')!;
+    const size = o.arrowSize ?? 30;
+    Object.assign(arrow.style, { width: size + 'px', height: size + 'px', margin: `-${size / 10}px 0 0 -${size / 5}px` });
     const ripple = root.querySelector('.ripple')!;
     if (o.style !== 'ripple') {
       ripple.remove();
-      return pressPath(root.parentElement!, arrow, stops, o.delay ?? 0.6, o.again ?? true);
+      return pressPath(root.parentElement!, arrow, stops, o.delay ?? 0.6, o.again ?? true, o.fadeOnRelease);
     }
     let stopped = false;
     const pause = (seconds: number) => new Promise<void>((done) => window.setTimeout(done, seconds * 1000));

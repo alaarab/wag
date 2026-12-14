@@ -21,3 +21,11 @@ test('press starts after one glide and releases the control together with the ar
   stop();
   assert.equal(cancelled, 3);
 });
+
+test('optional fade begins at release without waiting out the last stop', () => {
+  const calls = [];
+  const arrow = { animate: (_, options) => calls.push(options) };
+  pressPath({}, arrow, [{ x: 0, y: 0, click: true, wait: 2 }], 0.3, false, true);
+  assert.equal(calls.at(-1).delay, 590);
+  assert.equal(calls.at(-1).fill, 'forwards');
+});
