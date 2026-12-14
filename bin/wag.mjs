@@ -3,7 +3,7 @@
 //
 //   wag new <name>                 a new deck in decks/
 //   wag dev | build                work on the decks in a browser, or build them
-//   wag new <name> --kind ad       ... or training, walkthrough, slides: a whole starter of that kind
+//   wag new <name> --kind tutorial  slides, tutorial (training), walkthrough, ad or product-demo
 //   wag check <deck>               play every slide, say what does not fit, and picture them all
 //   wag make <deck>                a deck's narration, handouts and walk
 //   wag video <deck>               a deck as a video (--music, --captions, --look ...)
@@ -46,7 +46,7 @@ const [command, ...rest] = process.argv.slice(2);
 function run(program, args, env = {}) {
   const child = spawn(program, args, { stdio: 'inherit', env: { ...process.env, ...env } });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
-  child.on('exit', (code) => process.exit(code ?? 0));
+  child.on('exit', (code) => process.exit(code ?? 1));
 }
 
 function stop(why) {
@@ -136,5 +136,5 @@ else if (command === 'guide') {
   run(process.execPath, made.args, made.env);
 } else {
   console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split("\n").slice(1, 14).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
-  process.exit(command ? 2 : 0);
+  process.exit(command && !['--help', '-h', 'help'].includes(command) ? 2 : 0);
 }

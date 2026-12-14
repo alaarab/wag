@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { browser, built, hasBrowser, repo, scratch, serve, tidy } from './helpers.mjs';
+import { browser, built, freePort, hasBrowser, repo, scratch, serve, tidy } from './helpers.mjs';
 
 const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to one';
 
@@ -27,7 +27,7 @@ describe('wag film', { skip }, () => {
     writeFileSync(join(home, 'guided', 'walk.json'), JSON.stringify(walk));
     writeFileSync(join(home, 'pack.json'), JSON.stringify({ app: `${site.origin}/guide`, decks: home, browser: { cdp: there.cdp } }));
     const out = join(home, 'walk.mp4');
-    const child = spawn(process.execPath, [join(repo, 'bin/wag.mjs'), 'film', home, 'guided', '--out', out, '--size', '1280x720', '--captions', 'srt', '--port', '5197'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [join(repo, 'bin/wag.mjs'), 'film', home, 'guided', '--out', out, '--size', '1280x720', '--captions', 'srt', '--port', String(await freePort())], { stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', (chunk) => (output += chunk));
     const code = await new Promise((done) => child.once('exit', done));

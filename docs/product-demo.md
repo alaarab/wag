@@ -1,5 +1,7 @@
 # Make a product demo ad
 
+Use the default `ad` motion for a silent product story. For a narrated lesson, start with the [subtle tutorial preset](tutorial.md).
+
 Pick a question the product can answer visibly. Use one record throughout. Someone watching on mute should be able to say what changed and how they know.
 
 ## Start with two sizes
@@ -29,7 +31,7 @@ The [starter](../starters/product-demo.ts) runs without media. Its fictional del
 
 Use an isolated seed or a demo tenant. Capture the list, filtered row, control and resulting record in the same browser at the same scale. Keep screenshots under `$WAG_DECKS/public/parcel/`. Inspect each for personal information, addresses and unrelated tabs. Never commit these assets to an example.
 
-Measure in CSS pixels with the camera at 1×. For a 1280 by 720 viewport at device scale 2, the PNG is 2560 by 1440. A scene sized 1280 by 720 uses the CSS box below. A [shot callout](follow.md) uses twice each coordinate and twice the source type height.
+Capture at 2× for sharp zooms. Match visible labels, IDs and values exactly in any captions. Measure in CSS pixels with the camera at 1×. For a 1280 by 720 viewport at device scale 2, the PNG is 2560 by 1440. A scene sized 1280 by 720 uses the CSS box below. A [shot callout](follow.md) uses twice each coordinate and twice the source type height.
 
 ```ts
 // In the proof slide, replace the sample card and its camera call.

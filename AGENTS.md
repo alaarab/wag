@@ -8,7 +8,7 @@ This page is how to make a good one. The README has every option; start here.
 Every job is the same five steps. Do not skip the check: it is how you see your own work.
 
 ```sh
-npx wag new <name> --kind slides|ad|training|walkthrough   # 1. a whole starter of that kind
+npx wag new <name> --kind slides|tutorial|walkthrough|ad|product-demo   # 1. a whole starter of that kind
 #   edit decks/<name>.ts                                   # 2. make it say what is wanted
 npx wag check <name>                                       # 3. what does not fit, and a picture of every slide
 #   Read wag-check/<name>/sheet.jpg and mend what you see  # 4. look at it yourself
@@ -31,8 +31,11 @@ npx wag produce <name> --out <name>.mp4                    # 5. voice, check aga
 |---|---|---|---|
 | A talk, a pitch, a report | `slides` | a deck in the browser, a `.pptx`, or a video | one idea a slide |
 | An ad, a promo, a teaser | `ad` (`--format wide`, `square`, `tall`) | an mp4 with captions drawn in | 15 to 30 s |
-| A lesson, onboarding, a how-to | `training` | a narrated video, Word handouts | 1 to 3 min |
+| A silent app ad | `product-demo` | a timed product story | 20 to 30 s |
+| A lesson, onboarding, a how-to | `tutorial` (also `training`) | a narrated video, Word handouts | 1 to 3 min |
 | "Show how to do X in our app" | `walkthrough` | a video of the real app (`wag video <pack> <name>`), and a guided session | 1 to 2 min |
+
+Use [subtle motion](docs/tutorial.md) for narrated steps and [ad motion](docs/product-demo.md) for product demos. Capture at 2× and match on-screen text to captions.
 
 A walkthrough needs a pack (a folder with a `pack.json` naming the app) and a Chromium started with
 `--remote-debugging-port`. `examples/snack` is a working one; the starter's first lines say how to run it.
@@ -111,7 +114,7 @@ deck({ ...look(t), assets: '/my-deck', voice: 'kokoro', video: { captions: 'burn
 
 - `src/`: the library (`scene.ts` the deck format, `layout.ts`, `theme.ts`, `fresh.ts`, `kit.ts` ready-made
   slides `story`, `shot`, `guide`, `motion.ts` the pieces, `player.ts`, `pptx.ts`)
-- `starters/`: the four starters `wag new` copies. Read one before writing a deck of that kind.
+- `starters/`: the five starters `wag new` copies. Read one before writing a deck of that kind.
 - `scripts/`: `new`, `check`, `make`, `video`, `produce`, and `media/` (voices, the stage a deck is
   played on, putting a video together); `session.mjs` and `live.mjs` drive a real app
 - `decks/`: example decks (`demo` shows every piece; `looks` shows a fresh look)

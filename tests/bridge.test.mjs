@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { bar, bridge, browser, built, guideTab, hasBrowser, repo, serve, sleep, tidy } from './helpers.mjs';
+import { bar, bridge, browser, built, guideTab, hasBrowser, repo, serve, eventually, tidy } from './helpers.mjs';
 
 const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to one';
 const item = { role: 'button', name: 'Post entry', within: 'dialog' };
@@ -127,9 +127,10 @@ describe('the bridge in a session the viewer started', { skip }, () => {
     const pressed = await b.cmd('click', { target: { role: 'button', name: 'Show the sheet' } });
     assert.equal(pressed.refused, true);
     assert.match(pressed.why, /started a download \(sheet\.csv\)/);
-    await sleep(800);
-    // the folder downloads go to holds the bridge's own log and key, and no file from the page
-    assert.deepEqual(readdirSync(b.files).filter((name) => !/\.(log|token)$/.test(name)), []);
+    // Chromium may still be removing its temporary file after the refusal.
+    const files = () => readdirSync(b.files).filter(name => !/\.(log|token)$/.test(name));
+    await eventually(files, names => names.length === 0, { ms: 5000 });
+    assert.deepEqual(files(), []);
   });
 
   test('presses a dialog button only when its name says it just looks: "Close" alone, not "Close" and more', async () => {
