@@ -5,11 +5,21 @@ export const settleCurve: Curve = [0.22, 0.8, 0.2, 1];
 
 export const subtleCurve: Curve = [0.4, 0, 0.2, 1];
 
+/** A path of descendant selectors. A box is local to the last node's border box. */
+export interface CameraCrop {
+  path: string[];
+  box?: Region;
+  /** Source dimensions for a scaled capture. Defaults to the node's CSS size. */
+  size?: [number, number];
+}
+
 export interface CameraMove {
   preset?: MotionPreset;
-  target: string | Region;
+  target: string | Region | CameraCrop;
   zoom?: number;
   duration?: number;
+  /** Land at this second after the camera starts, instead of specifying duration. */
+  arriveAt?: number;
   easing?: Curve;
   hold?: number;
 }
@@ -28,11 +38,27 @@ export function follow(layer: HTMLElement, moves: CameraMove[], delay = 0) {
   const bounds = layer.getBoundingClientRect();
   if (!w || !h || !bounds.width || !bounds.height) throw new Error('follow needs a visible layer with a size');
   const region = (target: CameraMove['target']): Region => {
-    if (typeof target !== 'string') return target;
-    const rect = layer.querySelector(target)?.getBoundingClientRect();
-    if (!rect) throw new Error(`Missing camera target: ${target}`);
+    if (Array.isArray(target)) return target;
+    const crop = typeof target === 'string' ? { path: [target] } : target;
+    let node = layer;
+    for (const selector of crop.path) {
+      const child = node.querySelector<HTMLElement>(selector);
+      if (!child) throw new Error(`Missing camera target: ${selector}`);
+      node = child;
+    }
+    // Measure once in viewport space. DOM bounds already include ancestor
+    // offsets, scroll and scale. Undo only the player's scale.
+    const rect = node.getBoundingClientRect();
     const sx = w / bounds.width, sy = h / bounds.height;
-    return [(rect.left - bounds.left) * sx, (rect.top - bounds.top) * sy, rect.width * sx, rect.height * sy];
+    const left = (rect.left - bounds.left) * sx, top = (rect.top - bounds.top) * sy;
+    const width = rect.width * sx, height = rect.height * sy;
+    if (!crop.box) return [left, top, width, height];
+    const [sw, sh] = crop.size ?? [node.offsetWidth, node.offsetHeight];
+    const [x, y, cw, ch] = crop.box;
+    if (![sw, sh, x, y, cw, ch].every(Number.isFinite) ||
+        sw <= 0 || sh <= 0 || cw <= 0 || ch <= 0 || x < 0 || y < 0 || x + cw > sw || y + ch > sh)
+      throw new Error('Camera crop must fit inside its source');
+    return [left + x * width / sw, top + y * height / sh, cw * width / sw, ch * height / sh];
   };
   let seconds = 0;
   let transform = 'translate(0px, 0px) scale(1)';
@@ -41,9 +67,19 @@ export function follow(layer: HTMLElement, moves: CameraMove[], delay = 0) {
     const subtle = move.preset === 'subtle';
     const curve = move.easing ?? (subtle ? subtleCurve : settleCurve);
     frames.push({ transform, offset: seconds, easing: `cubic-bezier(${curve})` });
-    const { x, y, k } = cameraFrame([w, h], [w, h], region(move.target), move.zoom ?? (subtle ? 1.15 : 1.42));
+    const box = region(move.target);
+    const crop = typeof move.target !== 'string' && !Array.isArray(move.target);
+    if (crop && (!box[2] || !box[3])) throw new Error('Camera crop needs a visible target');
+    const fit = crop ? Math.min(w / box[2], h / box[3]) : (subtle ? 1.15 : 1.42);
+    const { x, y, k } = cameraFrame([w, h], [w, h], box, move.zoom ?? fit);
     transform = `translate(${x}px, ${y}px) scale(${k})`;
-    seconds += move.duration ?? (subtle ? 2.4 : 1.84);
+    if (move.arriveAt !== undefined) {
+      if (move.duration !== undefined || !Number.isFinite(move.arriveAt) || move.arriveAt < seconds)
+        throw new Error('Camera arriveAt must follow the previous hold and replaces duration');
+      seconds = move.arriveAt;
+    } else {
+      seconds += move.duration ?? (subtle ? 2.4 : 1.84);
+    }
     frames.push({ transform, offset: seconds });
     seconds += move.hold ?? 0;
   }
@@ -87,7 +123,7 @@ export function revealRows(rows: Iterable<Element>, delay = 0, gap = 0.58, durat
 }
 
 /** Follow the outcome and then return to the starting frame. */
-export function outcome(target: CameraMove['target'], options: Omit<CameraMove, 'target'> & { back?: number } = {}): CameraMove[] {
+export function outcome(target: CameraMove['target'], options: Omit<CameraMove, 'target' | 'arriveAt'> & { back?: number } = {}): CameraMove[] {
   const subtle = options.preset === 'subtle';
   const { back = subtle ? 2.4 : 1.84, zoom = subtle ? 1.15 : 1.36,
     duration = subtle ? 2.6 : 2.19, hold = subtle ? 2 : 1.2, easing = subtle ? subtleCurve : undefined } = options;
