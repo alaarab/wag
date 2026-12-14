@@ -432,3 +432,5 @@ wag is an early prototype. `npm test` runs the bridge and the live session as th
 
 [Change screens under a headline](docs/headline.md)
 [Follow a target in a scene or screenshot](docs/follow.md)
+
+[Cut to a soundtrack](docs/cues.md) with manual marks or detected onsets.
