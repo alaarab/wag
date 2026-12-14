@@ -4,6 +4,7 @@
 //   wag new <name>                 a new deck in decks/
 //   wag dev | build                work on the decks in a browser, or build them
 //   wag new <name> --kind tutorial  slides, tutorial (training), walkthrough, ad or product-demo
+//   wag onsets <music>             print detected attacks as a JSON array of seconds
 //   wag check <deck>               play every slide, say what does not fit, and picture them all
 //   wag make <deck>                a deck's narration, handouts and walk
 //   wag video <deck>               a deck as a video (--music, --captions, --look ...)
@@ -110,7 +111,7 @@ const plain = () => rest.filter((word, i) => !word.startsWith('--') && !(rest[i 
 
 if (command === 'new') run(process.execPath, [script('new.mjs'), ...rest]);
 else if (command === 'make') run(process.execPath, [script('make.mjs'), ...rest]);
-else if (command === 'check' || command === 'produce') run(process.execPath, [script(`${command}.mjs`), ...rest]);
+else if (command === 'onsets' || command === 'check' || command === 'produce') run(process.execPath, [script(`${command}.mjs`), ...rest]);
 // wag video <deck> is the deck as a video; wag video <pack> <deck> is the app, filmed
 else if (command === 'video' && !(rest[0] && existsSync(rest[0]) && (statSync(rest[0]).isFile() || existsSync(join(rest[0], 'pack.json'))))) run(process.execPath, [script('video.mjs'), ...rest]);
 // vite is given the repo as its root, so these work from any folder
