@@ -411,4 +411,5 @@ The start page has a **Download .pptx** button for each deck. Entrances and buil
 
 wag is an early prototype. `npm test` runs the bridge and the live session as their own programs against the made-up page, in a browser with no window: what they do, and above all what they refuse. It needs a Chromium on the machine. The slides, the player and the PowerPoint export are still checked by hand.
 
+[Change screens under a headline](docs/headline.md)
 [Follow a target in a scene or screenshot](docs/follow.md)
