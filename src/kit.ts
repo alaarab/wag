@@ -1,4 +1,4 @@
-import { cameraFrame, settleCurve, type Curve } from './camera';
+import { pushIn, cameraFrame, settleCurve, type Curve } from './camera';
 // Ready-made slides for walkthroughs. Each one is an ordinary slide made of the same boxes,
 // text and states as any other, so the player and the exporter need to know nothing about them.
 import { aurora } from './motion';
@@ -125,6 +125,10 @@ export interface Callout {
   issue?: boolean;
   /** how far to zoom in on the region. 1 keeps the whole picture in view; the default is as far as fits, up to 2.2. */
   zoom?: number;
+  /** Height of type inside the region in source pixels, for the phone-width check. */
+  textPx?: number;
+  /** Use the detail preset with a minimum 1.2 s hold. */
+  detail?: boolean;
   duration?: number;
   easing?: Curve;
   hold?: number;
@@ -155,6 +159,11 @@ export interface ShotOptions {
  */
 export function shot(src: string, o: ShotOptions): Slide {
   const t = o.theme ?? dark;
+  const callouts = o.callouts.map(c => {
+    if (!c.detail) return c;
+    const [move] = pushIn(c.at, c);
+    return { ...c, zoom: move.zoom, duration: move.duration, hold: move.hold };
+  });
   const top = 60;
   const bottom = 64;
   const view = { x: 0, y: top, w: W, h: H - top - bottom };
@@ -189,12 +198,14 @@ export function shot(src: string, o: ShotOptions): Slide {
   drafts.push(box({ id: 'spot', x: view.x, y: view.y, w: view.w, h: view.h, radius: 8, fill: 'rgba(0,0,0,0)', shade: 'rgba(2,6,23,0.55)', opacity: 0 }));
 
   const states: Record<string, Record<string, StateProps>> = {};
-  const steps = o.callouts.map((_, i) => `callout-${i + 1}`);
-  o.callouts.forEach((c, i) => {
+  const detailText: (number | undefined)[] = [];
+  const steps = callouts.map((_, i) => `callout-${i + 1}`);
+  callouts.forEach((c, i) => {
     const tone = c.issue ? t.warn : t.accent;
     const [, , rw, rh] = c.at;
     const most = Math.min((view.w * 0.72) / (rw * fit), (view.h * 0.62) / (rh * fit), 2.2);
     const near = place(Math.max(1, c.zoom ?? most), c.at);
+    detailText.push(c.textPx === undefined ? undefined : c.textPx * near.k);
     const ring = ringAt(near, c.at);
     const overview = ringAt(whole, c.at);
     const state: Record<string, StateProps> = {
@@ -203,7 +214,7 @@ export function shot(src: string, o: ShotOptions): Slide {
       intro: { opacity: 0 },
       tag: { opacity: c.issue ? 1 : 0 },
     };
-    o.callouts.forEach((_, j) => {
+    callouts.forEach((_, j) => {
       const on = i === j;
       state[`ring-${j + 1}`] = on ? { ...ring, opacity: 1 } : { opacity: 0 };
       state[`badge-${j + 1}`] = on ? { ...badgeAt(ring), opacity: 1, scale: 1.15 } : { opacity: 0 };
@@ -226,7 +237,7 @@ export function shot(src: string, o: ShotOptions): Slide {
     text(o.sub ?? '', { id: 'intro', x: 32, y: H - bottom, w: W - 64, h: bottom, fontSize: 20, color: t.dim, valign: 'middle' }),
     box({ id: 'tag', x: W - 32 - 138, y: H - bottom + 17, w: 138, h: 30, radius: 15, fill: fade(t.warn, 0.16), stroke: fade(t.warn, 0.5), strokeWidth: 1, color: t.warn, font: t.mono, fontSize: 12.5, weight: 500, tracking: 0.1, caps: true, text: 'Known issue', opacity: 0 })
   );
-  o.callouts.forEach((c, i) => {
+  callouts.forEach((c, i) => {
     drafts.push(text(`${i + 1}.  ${c.label}`, { id: `label-${i + 1}`, x: 32, y: H - bottom, w: W - 64 - (c.issue ? 154 : 0), h: bottom, fontSize: 20, weight: 600, color: c.issue ? t.warn : t.ink, valign: 'middle', opacity: 0 }));
   });
 
@@ -240,14 +251,14 @@ export function shot(src: string, o: ShotOptions): Slide {
       bg: t.bg,
       states,
       steps,
-      timing: Object.fromEntries(o.callouts.map((c, i) => {
+      timing: Object.fromEntries(callouts.map((c, i) => {
         const duration = c.duration ?? 1.84;
-        return [steps[i], { motion: { type: 'tween', duration, ease: c.easing ?? settleCurve }, minimum: duration + (c.hold ?? 0) }];
+        return [steps[i], { detailText: detailText[i], motion: { type: 'tween', duration, ease: c.easing ?? settleCurve }, minimum: duration + (c.hold ?? 0) }];
       })),
-      narration: [opening, ...o.callouts.map((c) => c.say ?? c.label)],
+      narration: [opening, ...callouts.map((c) => c.say ?? c.label)],
       downloads,
       handout: o.handout
-        ? { intro: opening, image: src, points: o.callouts.map((c, i) => ({ label: `${i + 1}. ${c.label}${c.issue ? ' (known issue)' : ''}`, text: c.say ?? '' })) }
+        ? { intro: opening, image: src, points: callouts.map((c, i) => ({ label: `${i + 1}. ${c.label}${c.issue ? ' (known issue)' : ''}`, text: c.say ?? '' })) }
         : undefined,
       transition: o.transition,
     },

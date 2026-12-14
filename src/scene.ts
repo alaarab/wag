@@ -334,6 +334,8 @@ export const COMMITS = /^(save|post|approve|submit|delete|send|remove|reject|con
 const labelOf = (target: Target) => (typeof target === 'string' ? target : (target.name ?? target.text ?? ''));
 
 export interface StepTiming {
+  /** Height of type in a resolved screenshot, in deck pixels. */
+  detailText?: number;
   motion?: MotionConfig;
   /** Minimum screen time including the move, in rendered videos. */
   minimum?: number;

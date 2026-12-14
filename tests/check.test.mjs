@@ -75,3 +75,18 @@ export default deck({ ...look(t) }, [slide({ title: 'Pieces' }, [
     assert.match(out, /2 problems, 1 warning\./);
   });
 });
+
+test('only the small resolved callout warns at phone width', { skip }, async () => {
+  const dir = scratch('check-callout');
+  try {
+    writeFileSync(join(dir, 'detail.ts'), `import { deck, shot } from 'wag';
+export default deck({}, [shot('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500"/>',
+  { title: 'Detail', size: [800,500], callouts: [
+    { at: [120,110,200,50], detail: true, label: 'Small', textPx: 10 },
+    { at: [120,210,200,50], detail: true, label: 'Large', textPx: 30 },
+  ] })]);`);
+    const checked = await run('check.mjs', ['detail'], dir, dir);
+    assert.equal(checked.code, 0, checked.out);
+    assert.equal(checked.out.match(/callout text/g)?.length, 1, checked.out);
+  } finally { await tidy(); }
+});

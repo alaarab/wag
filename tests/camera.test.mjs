@@ -22,3 +22,16 @@ test('selector in a scaled stage and equivalent source box give the same held fr
   assert.equal(frames[2].offset, 0.5);
   assert.equal(frames[1].transform, frames[3].transform);
 });
+
+import { pushIn } from '../src/camera.ts';
+import { plan } from '../scripts/media/stage.mjs';
+
+test('detail zoom compounds with an inset and reserves a full reading hold', () => {
+  const [device, line] = pushIn('.line', { inset: { target: '.phone', zoom: 3 }, hold: 0 });
+  assert.equal(device.zoom, 3);
+  assert.equal(line.zoom, 3 * 1.55);
+  assert.equal(line.hold, 1.2);
+  const slide = { steps: ['line'], timing: { line: { minimum: line.duration + line.hold } }, narration: [] };
+  const { steps } = plan({ slides: [slide] }, {}, {}, {}, { hold: 0 });
+  assert.equal(steps[1].until, 2.81);
+});
