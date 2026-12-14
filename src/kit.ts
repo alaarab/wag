@@ -1,3 +1,4 @@
+import { cameraFrame, settleCurve, type Curve } from './camera';
 // Ready-made slides for walkthroughs. Each one is an ordinary slide made of the same boxes,
 // text and states as any other, so the player and the exporter need to know nothing about them.
 import { aurora } from './motion';
@@ -124,6 +125,9 @@ export interface Callout {
   issue?: boolean;
   /** how far to zoom in on the region. 1 keeps the whole picture in view; the default is as far as fits, up to 2.2. */
   zoom?: number;
+  duration?: number;
+  easing?: Curve;
+  hold?: number;
 }
 
 export interface ShotOptions {
@@ -160,15 +164,8 @@ export function shot(src: string, o: ShotOptions): Slide {
 
   /** Where the picture sits at this zoom when `region` is brought to the middle of the view. */
   const place = (zoom: number, region?: Callout['at']) => {
-    const k = fit * zoom;
-    const w = pw * k;
-    const h = ph * k;
-    const along = (size: number, room: number, start: number, focus: number) => {
-      if (size <= room) return start + (room - size) / 2;
-      return Math.min(start, Math.max(start + room - size, start + room / 2 - focus * k));
-    };
-    const [rx, ry, rw, rh] = region ?? [0, 0, pw, ph];
-    return { k, x: along(w, view.w, view.x, rx + rw / 2), y: along(h, view.h, view.y, ry + rh / 2), w, h };
+    const frame = cameraFrame([view.w, view.h], o.size, region ?? [0, 0, pw, ph], zoom);
+    return { ...frame, y: frame.y + top };
   };
   const ringAt = (p: ReturnType<typeof place>, [rx, ry, rw, rh]: Callout['at']) => ({
     x: p.x + rx * p.k - pad,
@@ -243,7 +240,10 @@ export function shot(src: string, o: ShotOptions): Slide {
       bg: t.bg,
       states,
       steps,
-      motion: { type: 'spring', stiffness: 130, damping: 22 },
+      timing: Object.fromEntries(o.callouts.map((c, i) => {
+        const duration = c.duration ?? 1.84;
+        return [steps[i], { motion: { type: 'tween', duration, ease: c.easing ?? settleCurve }, minimum: duration + (c.hold ?? 0) }];
+      })),
       narration: [opening, ...o.callouts.map((c) => c.say ?? c.label)],
       downloads,
       handout: o.handout

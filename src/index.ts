@@ -6,3 +6,4 @@ export { mount, type MountOptions, type Player } from './player';
 export * from './fresh';
 export * from './layout';
 export * from './headline';
+export * from './camera';

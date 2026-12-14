@@ -71,6 +71,7 @@ export function plan(deck, wag, made, where, { hold = 3, gap = 1, lead = 0.5 } =
         said.push({ at: t + lead, seconds, text: line, file: clip ? join(where.pub, deck.assets, 'audio', clip.file) : undefined });
         t += lead + seconds + gap;
       }
+      t = Math.max(t, from + (slide.timing?.[slide.steps[step]]?.minimum ?? 0));
       steps.push({ slide: n, step, name: slide.name, title: slide.title, line, from, until: t });
     }
   });
