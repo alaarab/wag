@@ -15,7 +15,7 @@ import { fresh, guide, look, seedOr } from 'wag';
 
 const t = fresh(seedOr('starter-name'), { mood: 'calm' });
 
-export default guide({ ...look(t), theme: t, title: 'Starter title', assets: '/starter-name', app: '/guide' }, [
+export default guide({ ...look(t), theme: t, title: 'Starter title', assets: '/starter-name', app: '/guide', filmPreset: 'subtle' }, [
   {
     title: 'What this shows',
     about: 'One sentence on what the viewer will have done by the end.',

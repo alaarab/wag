@@ -949,7 +949,7 @@ async function film(name) {
     }
   }
   const folder = join(dir, 'film');
-  const on = await toBridge('cmd', { cmd: 'film', on: true, folder: join(folder, 'frames'), width, height });
+  const on = await toBridge('cmd', { cmd: 'film', on: true, preset: made.filmPreset, folder: join(folder, 'frames'), width, height });
   if (!on?.ok) {
     console.log(`Film: the tab could not be filmed: ${on?.why}. Filming needs the bridge on this machine.`);
     return stop(1);
@@ -1001,6 +1001,7 @@ async function film(name) {
       }
     }
     await hold(1);
+    if (made.filmPreset === 'subtle') await toBridge('cmd', { cmd: 'clear' });
   }
   await show({ mark: 'End of the walkthrough' });
   await hold(1.5);

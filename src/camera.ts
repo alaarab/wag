@@ -1,8 +1,12 @@
+export type MotionPreset = 'subtle' | 'ad';
 export type Region = [number, number, number, number];
 export type Curve = [number, number, number, number];
 export const settleCurve: Curve = [0.22, 0.8, 0.2, 1];
 
+export const subtleCurve: Curve = [0.4, 0, 0.2, 1];
+
 export interface CameraMove {
+  preset?: MotionPreset;
   target: string | Region;
   zoom?: number;
   duration?: number;
@@ -34,10 +38,12 @@ export function follow(layer: HTMLElement, moves: CameraMove[], delay = 0) {
   let transform = 'translate(0px, 0px) scale(1)';
   const frames: Keyframe[] = [];
   for (const move of moves) {
-    frames.push({ transform, offset: seconds, easing: `cubic-bezier(${move.easing ?? settleCurve})` });
-    const { x, y, k } = cameraFrame([w, h], [w, h], region(move.target), move.zoom ?? 1.42);
+    const subtle = move.preset === 'subtle';
+    const curve = move.easing ?? (subtle ? subtleCurve : settleCurve);
+    frames.push({ transform, offset: seconds, easing: `cubic-bezier(${curve})` });
+    const { x, y, k } = cameraFrame([w, h], [w, h], region(move.target), move.zoom ?? (subtle ? 1.15 : 1.42));
     transform = `translate(${x}px, ${y}px) scale(${k})`;
-    seconds += move.duration ?? 1.84;
+    seconds += move.duration ?? (subtle ? 2.4 : 1.84);
     frames.push({ transform, offset: seconds });
     seconds += move.hold ?? 0;
   }
@@ -50,6 +56,8 @@ export function follow(layer: HTMLElement, moves: CameraMove[], delay = 0) {
 }
 
 export interface DetailOptions {
+  preset?: MotionPreset;
+  easing?: Curve;
   zoom?: number;
   duration?: number;
   hold?: number;
@@ -58,9 +66,11 @@ export interface DetailOptions {
 }
 
 export function pushIn(target: CameraMove['target'], options: DetailOptions = {}): CameraMove[] {
-  const { inset, zoom = 1.55, duration = 1.61, hold = 1.2 } = options;
-  return [...(inset ? [inset] : []), {
-    target, zoom: (inset?.zoom ?? 1) * zoom, duration, hold: Math.max(1.2, hold),
+  const { preset, inset, easing } = options;
+  const subtle = preset === 'subtle';
+  const { zoom = subtle ? 1.18 : 1.55, duration = subtle ? 2.4 : 1.61, hold = subtle ? 2 : 1.2 } = options;
+  return [...(inset ? [{ preset, ...inset }] : []), {
+    target, preset, easing, zoom: (inset?.zoom ?? 1) * zoom, duration, hold: Math.max(1.2, hold),
   }];
 }
 
@@ -78,6 +88,8 @@ export function revealRows(rows: Iterable<Element>, delay = 0, gap = 0.58, durat
 
 /** Follow the outcome and then return to the starting frame. */
 export function outcome(target: CameraMove['target'], options: Omit<CameraMove, 'target'> & { back?: number } = {}): CameraMove[] {
-  const { back = 1.84, zoom = 1.36, duration = 2.19, hold = 1.2, easing } = options;
+  const subtle = options.preset === 'subtle';
+  const { back = subtle ? 2.4 : 1.84, zoom = subtle ? 1.15 : 1.36,
+    duration = subtle ? 2.6 : 2.19, hold = subtle ? 2 : 1.2, easing = subtle ? subtleCurve : undefined } = options;
   return [{ target, zoom, duration, hold, easing }, { target, zoom: 1, duration: back, easing }];
 }

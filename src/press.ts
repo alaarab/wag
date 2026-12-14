@@ -1,3 +1,5 @@
+import type { MotionPreset } from './camera';
+
 export interface PressStop {
   x: number;
   y: number;
@@ -8,7 +10,10 @@ export interface PressStop {
 }
 
 /** Animate the cursor and the pressed controls on the same clock. */
-export function pressPath(scope: HTMLElement, arrow: Element, stops: PressStop[], delay: number, again: boolean, fade = false) {
+export function pressPath(scope: HTMLElement, arrow: Element, stops: PressStop[], delay: number, again: boolean, fade = false, preset: MotionPreset = 'ad') {
+  const subtle = preset === 'subtle';
+  const scaleDown = subtle ? 0.96 : 0.88;
+  const dim = subtle ? 0.93 : 0.78;
   if (!stops.length) return;
   const frames: Keyframe[] = [];
   const controls = new Map<Element, Keyframe[]>();
@@ -16,14 +21,14 @@ export function pressPath(scope: HTMLElement, arrow: Element, stops: PressStop[]
   let released = 0;
   for (const [i, stop] of stops.entries()) {
     const transform = `translate(${stop.x}px, ${stop.y}px)`;
-    if (i) time += 1.04;
+    if (i) time += subtle ? 1.35 : 1.04;
     frames.push({ transform, offset: time });
     if (stop.click) {
       const button = stop.target ? scope.querySelector(stop.target) : null;
       if (stop.target && !button) throw new Error(`Missing press target: ${stop.target}`);
       const keys = button ? controls.get(button) ?? [] : [];
       if (button) controls.set(button, keys);
-      for (const [at, scale, brightness] of [[0, 1, 1], [0.09, 0.88, 0.78], [0.22, 0.88, 0.78], [0.29, 1, 1]]) {
+      for (const [at, scale, brightness] of [[0, 1, 1], [0.09, scaleDown, dim], [0.22, scaleDown, dim], [0.29, 1, 1]]) {
         frames.push({ transform: `${transform} scale(${scale})`, offset: time + at });
         keys.push({ filter: `brightness(${brightness})`, offset: time + at });
       }

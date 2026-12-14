@@ -166,7 +166,7 @@ const steps = deck.slides
     live: s.live,
   }));
 if (steps.some((s) => s.live)) {
-  writeFileSync(join(out, 'walk.json'), JSON.stringify({ deck: name, title: deck.title ?? name, app: deck.app, steps }, null, 1));
+  writeFileSync(join(out, 'walk.json'), JSON.stringify({ deck: name, title: deck.title ?? name, app: deck.app, filmPreset: deck.filmPreset, steps }, null, 1));
   console.log(`Walk: ${steps.length} steps, for a session started with --walk ${name}`);
 }
 

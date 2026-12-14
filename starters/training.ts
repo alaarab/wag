@@ -51,6 +51,7 @@ const goals = list('goals', 'By the end, *you can*', 'What you will learn', ['Fi
 // Put your own picture in public/starter-name/ and give its size and each region as [x, y, w, h] in its pixels.
 const screen = shot('/guide/page.png', {
   name: 'screen',
+  preset: 'subtle',
   title: 'Where to look',
   sub: 'The whole page first, then each part in turn.',
   size: [1600, 800],
@@ -71,7 +72,7 @@ const steps = list('steps', 'Do it in *this order*', 'The steps', ['Open the pag
   'Make the change, then check that the count went down.',
 ]);
 
-const recap = slide({ name: 'recap', title: 'Recap', transition: 'zoom', stagger: 0.08, narration: 'That is it. Find the page, read it, fix the one thing. The handout has every step written down.', handout: true }, [
+const recap = slide({ name: 'recap', title: 'Recap', transition: 'fade', stagger: 0.08, narration: 'That is it. Find the page, read it, fix the one thing. The handout has every step written down.', handout: true }, [
   aurora({ theme: t, strength: 1 }),
   text('Find it. Read it.\n*Fix it.*', { ...headline(t), x: safe.x, y: 190, w: safe.w, h: 250, fontSize: 96, leading: 1.05, reveal: 'words' }),
   text('The Files button has this lesson as a Word document.', { x: safe.x, y: 470, w: 900, h: 40, fontSize: 24, color: t.dim, enter: arrive(t, 0.7) }),

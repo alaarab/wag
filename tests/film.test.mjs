@@ -20,6 +20,7 @@ describe('wag film', { skip }, () => {
   test('films the walk at the requested size and narrates its Check results when a voice is installed', async () => {
     const home = scratch('film');
     const walk = JSON.parse(readFileSync(join(built, 'guide', 'walk.json'), 'utf8'));
+    walk.filmPreset = 'subtle';
     // Only Check results can make audio here. Keep every step and skip the deck's spoken lines.
     for (const step of walk.steps) step.lines = [];
     mkdirSync(join(home, 'guided'));

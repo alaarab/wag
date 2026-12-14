@@ -11,6 +11,13 @@ test('headline stays outside both screens and covers the swap', (t) => {
   globalThis.document = { createElement: element };
   const root = element(), a = element(), b = element();
   const end = headlineChange(root, a, b, 'New session', { delay: 1, stagger: 0.2 });
+  const quiet = element();
+  headlineChange(quiet, element(), element(), 'Next', { preset: 'subtle' });
+  assert.equal(quiet.children[0].frames[1].filter, 'blur(0px)');
+  assert.equal(quiet.children[1].children[0].frames[0].filter, 'blur(0px)');
+  const custom = element();
+  headlineChange(custom, element(), element(), 'Next', { preset: 'subtle', blur: 3 });
+  assert.equal(custom.children[0].frames[1].filter, 'blur(3px)');
   const [ui, title] = root.children;
   assert.deepEqual(ui.children, [a, b]);
   assert.equal(ui.frames[1].filter, 'blur(9px)');

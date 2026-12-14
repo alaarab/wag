@@ -17,12 +17,15 @@ const run = (script, args, decks, cwd) =>
 describe('starters and the check', { skip }, () => {
   after(tidy);
 
-  const starters = [['slides', 'wide'], ['ad', 'wide'], ['ad', 'square'], ['ad', 'tall'], ['product-demo', 'wide'], ['product-demo', 'tall'], ['training', 'wide'], ['walkthrough', 'wide']];
+  const starters = [['slides', 'wide'], ['ad', 'wide'], ['ad', 'square'], ['ad', 'tall'], ['product-demo', 'wide'], ['product-demo', 'tall'], ['training', 'wide'], ['tutorial', 'wide'], ['walkthrough', 'wide']];
   for (const [kind, format] of starters) {
     test(`a new ${kind} deck (${format}) has nothing out of place, and a picture of every slide`, async () => {
       const dir = scratch(`new-${kind}-${format}`);
       const made = await run('new.mjs', ['my-deck', '--kind', kind, '--format', format], dir, dir);
       assert.equal(made.code, 0, made.out);
+      if (kind === 'tutorial' || kind === 'training') {
+        assert.match(readFileSync(join(dir, 'my-deck.ts'), 'utf8'), /preset: 'subtle'/);
+      }
       if (kind === 'product-demo') {
         const assets = await run('make.mjs', ['my-deck'], dir, dir);
         assert.equal(assets.code, 0, assets.out);
