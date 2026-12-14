@@ -341,7 +341,21 @@ export interface StepTiming {
   minimum?: number;
 }
 
-export interface SlideOptions {
+/** The CTA becomes fully readable this many seconds into the final step. */
+export function ctaHold(after = 0, seconds = 2) {
+  return { ctaAfter: after, minimum: after + Math.max(2, seconds) };
+}
+
+interface VideoBeat {
+  /** Override the deck hold on silent steps. */
+  hold?: number;
+  /** Reserve at least this long for the final step, including narration. */
+  minimum?: number;
+  /** Seconds into the last step until the CTA is fully visible. */
+  ctaAfter?: number;
+}
+
+export interface SlideOptions extends VideoBeat {
   timing?: Record<string, StepTiming>;
   /** drive the live page from this slide: see `Live` */
   live?: Live;
@@ -373,7 +387,7 @@ export interface SlideOptions {
   stagger?: number;
 }
 
-export interface Slide {
+export interface Slide extends VideoBeat {
   timing?: Record<string, StepTiming>;
   name?: string;
   title?: string;
@@ -410,6 +424,8 @@ export type VoiceEngine = 'piper' | 'kokoro' | 'pocket' | 'elevenlabs';
 export type VoiceChoice = VoiceEngine | { engine: VoiceEngine; voice?: string };
 
 export interface VideoOptions {
+  /** Extra time at the end of a video (default 0.5). */
+  tail?: number;
   /** frames a second (30) */
   fps?: number;
   /** the video's shorter side in pixels (1080) */
@@ -701,6 +717,9 @@ export function slide(options: SlideOptions, drafts: Draft[]): Slide {
     elements,
     states,
     timing: options.timing,
+    hold: options.hold,
+    minimum: options.minimum,
+    ctaAfter: options.ctaAfter,
     stateOrder: [...declared, ...hoverOnly, ...pressOnly],
     steps,
     transition: options.transition,

@@ -64,7 +64,7 @@ export function plan(deck, wag, made, where, { hold = 3, gap = 1, lead = 0.5 } =
       if (n > 0 || step > -1) moves.push(t);
       const line = slide.narration[step + 1];
       const from = t;
-      if (!line) t += hold;
+      if (!line) t += slide.hold ?? hold;
       else {
         const clip = made.audio?.[wag.lineKey(wag.spoken(deck, line))];
         const seconds = clip ? clip.seconds : 1.5 + line.length * 0.065;
@@ -72,10 +72,11 @@ export function plan(deck, wag, made, where, { hold = 3, gap = 1, lead = 0.5 } =
         t += lead + seconds + gap;
       }
       t = Math.max(t, from + (slide.timing?.[slide.steps[step]]?.minimum ?? 0));
+      if (step === slide.steps.length - 1) t = Math.max(t, from + (slide.minimum ?? 0));
       steps.push({ slide: n, step, name: slide.name, title: slide.title, line, from, until: t });
     }
   });
-  return { moves, said, steps, shown, total: t + 0.5 };
+  return { moves, said, steps, shown, total: t + (deck.video?.tail ?? 0.5) };
 }
 
 /** Open the deck on its stage. `size` is the shorter side of the pictures, in pixels. */

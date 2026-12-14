@@ -90,3 +90,18 @@ export default deck({}, [shot('data:image/svg+xml,<svg xmlns="http://www.w3.org/
     assert.equal(checked.out.match(/callout text/g)?.length, 1, checked.out);
   } finally { await tidy(); }
 });
+
+test('CTA check accounts for entrance time and the planner protects ctaHold', { skip }, async () => {
+  const dir = scratch('check-cta');
+  try {
+    writeFileSync(join(dir, 'end.ts'), `import { deck, slide, ctaHold } from 'wag';
+export default deck({video:{hold:1,tail:0}}, [
+  slide({ title: 'Short', ctaAfter: 0.4 }, []),
+  slide({ title: 'Protected', ...ctaHold(0.4, 0.1) }, []),
+]);`);
+    const checked = await run('check.mjs', ['end'], dir, dir);
+    assert.equal(checked.code, 0, checked.out);
+    assert.equal(checked.out.match(/CTA has/g)?.length, 1, checked.out);
+    assert.match(checked.out, /0.60s fully visible/);
+  } finally { await tidy(); }
+});

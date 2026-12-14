@@ -35,3 +35,14 @@ test('detail zoom compounds with an inset and reserves a full reading hold', () 
   const { steps } = plan({ slides: [slide] }, {}, {}, {}, { hold: 0 });
   assert.equal(steps[1].until, 2.81);
 });
+
+import { revealRows, outcome } from '../src/camera.ts';
+
+test('status rows precede the outcome pan and the return to overview', () => {
+  const delays = [];
+  const row = { animate: (_, options) => delays.push(options.delay) };
+  const end = revealRows([row, row], 0.1);
+  assert.deepEqual(delays.map(Math.round), [100, 680]);
+  assert.equal(Math.round(end * 1000), 1000);
+  assert.deepEqual(outcome('aside').map(m => [m.zoom, m.duration]), [[1.36, 2.19], [1, 1.84]]);
+});
