@@ -847,7 +847,7 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
   }
 
   const bgOf = (stage: Stage) => stage.slide.bg ?? deck.bg;
-  const configOf = (stage: Stage, view: View) => motionOptions(view.el.motion ?? stage.slide.motion ?? deck.motion);
+  const configOf = (stage: Stage, view: View) => motionOptions(view.el.motion ?? stage.slide.timing?.[stage.slide.steps[stage.step]]?.motion ?? stage.slide.motion ?? deck.motion);
   const value = (view: View, k: keyof Animatable) => view.values[k] as MotionValue<string | number>;
   const activeOf = (stage: Stage) =>
     new Set([...stage.slide.steps.slice(0, stage.step + 1), ...(stage.current ? [stage.current] : []), ...stage.transient]);

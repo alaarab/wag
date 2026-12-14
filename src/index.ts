@@ -5,3 +5,4 @@ export * from './motion';
 export { mount, type MountOptions, type Player } from './player';
 export * from './fresh';
 export * from './layout';
+export * from './camera';

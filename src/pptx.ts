@@ -1,3 +1,4 @@
+import { cubicBezier } from "motion";
 // .pptx export. PowerPoint cannot run wag's interactions, so they are translated:
 //   entrances -> keyframed animations that start with the slide (springs are baked in)
 //   steps     -> click animations on the same slide, or Morph slides when a step changes
@@ -337,7 +338,8 @@ function curve(motion: MotionConfig): { seconds: number; samples: number; at: (t
   if (motion.type === 'tween') {
     const seconds = motion.duration ?? 0.3;
     const eased = { linear: (p: number) => p, easeIn: (p: number) => p * p, easeOut: (p: number) => 1 - (1 - p) ** 2, easeInOut: (p: number) => (p < 0.5 ? 2 * p * p : 1 - 2 * (1 - p) ** 2) };
-    return { seconds, samples: 20, at: (t) => eased[motion.ease ?? 'easeOut'](Math.min(1, t / seconds)) };
+    const ease = Array.isArray(motion.ease) ? cubicBezier(...motion.ease) : eased[motion.ease ?? 'easeOut'];
+    return { seconds, samples: 20, at: (t) => ease(Math.min(1, t / seconds)) };
   }
   const { stiffness = 220, damping = 18, mass = 1 } = motion;
   const w0 = Math.sqrt(stiffness / mass);

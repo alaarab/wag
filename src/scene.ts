@@ -14,7 +14,7 @@ export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut';
 /** How an element moves when its layout changes. */
 export type MotionConfig =
   | { type: 'spring'; stiffness?: number; damping?: number; mass?: number }
-  | { type: 'tween'; duration?: number; ease?: Ease };
+  | { type: 'tween'; duration?: number; ease?: Ease | [number, number, number, number] };
 
 /** How a slide arrives. `morph` springs elements that share an id from their old layout to the new one. */
 export type SlideTransition = 'none' | 'fade' | 'push' | 'zoom' | 'iris' | 'morph';
@@ -333,7 +333,14 @@ export const COMMITS = /^(save|post|approve|submit|delete|send|remove|reject|con
 
 const labelOf = (target: Target) => (typeof target === 'string' ? target : (target.name ?? target.text ?? ''));
 
+export interface StepTiming {
+  motion?: MotionConfig;
+  /** Minimum screen time including the move, in rendered videos. */
+  minimum?: number;
+}
+
 export interface SlideOptions {
+  timing?: Record<string, StepTiming>;
   /** drive the live page from this slide: see `Live` */
   live?: Live;
   /** lets buttons and links route here: `click: { go: 'name' }`, or #name in the address bar */
@@ -365,6 +372,7 @@ export interface SlideOptions {
 }
 
 export interface Slide {
+  timing?: Record<string, StepTiming>;
   name?: string;
   title?: string;
   narration: string[];
@@ -690,6 +698,7 @@ export function slide(options: SlideOptions, drafts: Draft[]): Slide {
     bg: options.bg,
     elements,
     states,
+    timing: options.timing,
     stateOrder: [...declared, ...hoverOnly, ...pressOnly],
     steps,
     transition: options.transition,

@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { cameraFrame, follow } from '../src/camera.ts';
+
+test('camera clamps both edges and centers letterboxed sources', () => {
+  const frame = (x, y) => cameraFrame([400, 200], [400, 200], [x, y, 20, 20], 2);
+  assert.deepEqual(frame(0, 0), { x: 0, y: 0, w: 800, h: 400, k: 2 });
+  assert.deepEqual(frame(380, 180), { x: -400, y: -200, w: 800, h: 400, k: 2 });
+  assert.equal(frame(190, 90).x, -200);
+  assert.equal(cameraFrame([400, 200], [100, 100], [0, 0, 1, 1], 1).x, 100);
+});
+
+test('selector in a scaled stage and equivalent source box give the same held frame', () => {
+  const layer = {
+    clientWidth: 400, clientHeight: 200, parentElement: { style: {} }, style: {},
+    getBoundingClientRect: () => ({ left: 10, top: 20, width: 200, height: 100 }),
+    querySelector: () => ({ getBoundingClientRect: () => ({ left: 105, top: 65, width: 10, height: 10 }) }),
+    animate: (frames, timing) => ({ frames, timing }),
+  };
+  const { frames, timing } = follow(layer, [{ target: 'b', duration: 1, hold: 1 }, { target: [190, 90, 20, 20], duration: 2 }]);
+  assert.equal(timing.duration, 4000);
+  assert.equal(frames[2].offset, 0.5);
+  assert.equal(frames[1].transform, frames[3].transform);
+});
