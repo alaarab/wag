@@ -73,3 +73,5 @@ slide({ title: 'Install', ...ctaHold(0.8) }, [
 ```
 
 For a manual schedule use `ctaAfter: 0.8` alone. Check warns when the last step has less than two seconds left at that point. Measure the entrance including any transition. Set `video.tail: 0` for an exact edit without the usual extra half second.
+
+For a single camera moving through nested panels, see [nested crops and keyframes](nested-camera.md).
