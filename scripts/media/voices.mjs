@@ -10,7 +10,8 @@
 // Each one turns a line into an mp3 file. `id` names the voice exactly, so a deck made again with
 // the same voice keeps the lines it already has, and a new voice says them all again.
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -44,6 +45,25 @@ function scratch() {
   return { dir, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
+// Local models and reference recordings can be replaced without changing their path.
+async function fingerprint(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+export async function pocketId(voice) {
+  return existsSync(voice) ? `pocket:recording:${await fingerprint(voice)}` : `pocket:${voice}`;
+}
+
+export function kokoroSettings(env) {
+  const voice = env.WAG_KOKORO_VOICE ?? 'af_heart';
+  const dtype = env.WAG_KOKORO_DTYPE ?? 'q8';
+  const model = env.WAG_KOKORO_MODEL ?? 'onnx-community/Kokoro-82M-v1.0-ONNX';
+  const speed = Number(env.WAG_KOKORO_SPEED ?? 1);
+  return { voice, dtype, model, speed, id: `kokoro:${JSON.stringify([model, voice, dtype, speed])}` };
+}
+
 async function piper(env) {
   const home = join(homedir(), '.local/share/wag-voice');
   const program = env.WAG_PIPER ?? [join(home, 'venv/bin/piper'), '/usr/bin/piper'].find(existsSync) ?? 'piper';
@@ -51,18 +71,21 @@ async function piper(env) {
   let why = '';
   if (!existsSync(model)) why = `Piper's voice is not at ${model}`;
   else await run(program, ['--help']).catch(() => (why = `Piper is not at ${program}`));
+  const settings = ['--sentence-silence', '0.3', '--length-scale', '1.04'];
+  const config = `${model}.json`;
+  const id = why ? model : `piper:${await fingerprint(model)}:${existsSync(config) ? await fingerprint(config) : ''}:${settings.join(':')}`;
   const temp = scratch();
   let n = 0;
   return {
     name: 'piper',
-    id: model,
+    id,
     // each line loads the voice again, which takes most of a second, so a few go at once
     parallel: 4,
     why: why && `${why}. To set Piper up, see "Narration" in the README.`,
     async say(text, mp3) {
       const stem = join(temp.dir, String(++n));
       writeFileSync(`${stem}.txt`, text);
-      await run(program, ['-m', model, '-i', `${stem}.txt`, '-f', `${stem}.wav`, '--sentence-silence', '0.3', '--length-scale', '1.04']);
+      await run(program, ['-m', model, '-i', `${stem}.txt`, '-f', `${stem}.wav`, ...settings]);
       await toMp3(`${stem}.wav`, mp3);
     },
     close: temp.close,
@@ -70,15 +93,14 @@ async function piper(env) {
 }
 
 async function kokoro(env) {
-  const voice = env.WAG_KOKORO_VOICE ?? 'af_heart';
-  const dtype = env.WAG_KOKORO_DTYPE ?? 'q8';
+  const { voice, dtype, model, speed, id } = kokoroSettings(env);
   const temp = scratch();
   let tts = null;
   let why = '';
   try {
     const { KokoroTTS } = await import('kokoro-js');
     // the model (about 90 MB at q8) is fetched once and kept in the Hugging Face cache
-    tts = await KokoroTTS.from_pretrained(env.WAG_KOKORO_MODEL ?? 'onnx-community/Kokoro-82M-v1.0-ONNX', { dtype, device: 'cpu' });
+    tts = await KokoroTTS.from_pretrained(model, { dtype, device: 'cpu' });
     if (!Object.keys(tts.voices ?? {}).includes(voice) && tts.voices) why = `Kokoro has no voice "${voice}". It has: ${Object.keys(tts.voices).join(', ')}`;
   } catch (error) {
     why = error.code === 'ERR_MODULE_NOT_FOUND' ? 'Kokoro is not installed: run "npm i --no-save kokoro-js" once' : `Kokoro did not start: ${error.message}`;
@@ -86,13 +108,13 @@ async function kokoro(env) {
   let n = 0;
   return {
     name: 'kokoro',
-    id: `kokoro:${voice}:${dtype}`,
+    id,
     // one model in memory, saying one line at a time
     parallel: 1,
     why,
     async say(text, mp3) {
       const wav = join(temp.dir, `${++n}.wav`);
-      const audio = await tts.generate(text, { voice, speed: Number(env.WAG_KOKORO_SPEED ?? 1) });
+      const audio = await tts.generate(text, { voice, speed });
       await audio.save(wav);
       await toMp3(wav, mp3);
     },
@@ -103,6 +125,7 @@ async function kokoro(env) {
 async function pocket(env) {
   // a name of one of its own voices (alba, marius, ...), or a wav of someone speaking, to sound like them
   const voice = env.WAG_POCKET_VOICE ?? 'alba';
+  const voiceId = await pocketId(voice);
   const python = env.WAG_POCKET_PYTHON;
   const [program, args] = python ? [python, []] : ['uv', ['run', '--quiet', '--with', 'pocket-tts', '--with', 'scipy', 'python']];
   const temp = scratch();
@@ -131,7 +154,7 @@ async function pocket(env) {
   let n = 0;
   return {
     name: 'pocket',
-    id: `pocket:${voice}`,
+    id: voiceId,
     parallel: 1,
     why,
     async say(text, mp3) {

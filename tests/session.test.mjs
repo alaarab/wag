@@ -21,6 +21,12 @@ describe('a walk on the page, with questions from the bar', { skip }, () => {
   });
   after(tidy);
 
+  test('the practice page folder is not a walk named guide', async () => {
+    const result = await s.guide('walk', 'start', 'guide');
+    assert.equal(result.ok, false);
+    assert.match(result.why, /No walk called "guide"/);
+  });
+
   test('plays a step on the page and reads out its check', async () => {
     await shows(tab, /1 of 6/);
     assert.equal((await s.guide('walk', 'goto', '2')).ok, true);

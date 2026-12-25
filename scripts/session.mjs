@@ -375,7 +375,7 @@ function checkLine(total, bad) {
 function findWalk(name) {
   if (!deckDir) return null;
   const direct = join(deckDir, name, 'walk.json');
-  if (existsSync(direct)) return direct;
+  if (existsSync(direct) && JSON.parse(readFileSync(direct, 'utf8')).deck === name) return direct;
   // a deck may keep its files under another folder name
   for (const folder of readdirSync(deckDir, { withFileTypes: true })) {
     const file = join(deckDir, folder.name, 'walk.json');
