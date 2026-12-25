@@ -1080,7 +1080,7 @@ function workbook(file) {
       if (!headings) headings = cells;
       else if (!formula) rows.push(Object.fromEntries(Object.entries(headings).map(([column, heading]) => [heading, cells[column] ?? ''])));
     }
-    sheets.push({ name, rows });
+    sheets.push({ name, headings: Object.values(headings ?? {}), rows });
   }
   return sheets;
 }
@@ -1113,23 +1113,40 @@ async function read(reading, onlySheet) {
   const wanted = new RegExp(`^${reading.sheet.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
   const sheets = workbook(fileFor(reading.file)).filter((sheet) => wanted.test(sheet.name) && (!onlySheet || sheet.name === onlySheet));
   if (!sheets.length) throw new Error(`"${reading.file}" has no sheet called "${onlySheet ?? reading.sheet}"`);
+  const debit = reading.debit ?? 'DR';
+  const credit = reading.credit ?? 'CR';
+  const required = Object.keys(reading.where ?? {});
+  if (reading.take === 'moved') required.push(debit, credit);
+  else if (reading.take !== 'count') required.push(reading.column);
+  for (const sheet of sheets) {
+    for (const column of required) {
+      if (!sheet.headings.includes(column)) throw new Error(`Sheet "${sheet.name}" has no column "${column}"`);
+    }
+  }
+  const amount = (row, column) => {
+    const value = row[column];
+    if (value === '') return 0;
+    const n = Number(value);
+    if (!value.trim() || !Number.isFinite(n)) throw new Error(`"${value}" in column "${column}" is not a number`);
+    return n;
+  };
   const keep = (row) => Object.entries(reading.where ?? {}).every(([column, value]) => row[column] === value);
   if (reading.take === 'moved') {
     // pairs are counted within a sheet, so a sheet's own first line starts its first pair
     let cents = 0;
     for (const sheet of sheets) {
       sheet.rows.forEach((row, i) => {
-        if (i % 2 === 0 && keep(row)) cents += Math.round(((Number(row[reading.credit ?? 'CR']) || 0) - (Number(row[reading.debit ?? 'DR']) || 0)) * 100);
+        if (i % 2 === 0 && keep(row)) cents += Math.round((amount(row, credit) - amount(row, debit)) * 100);
       });
     }
     return cents / 100;
   }
   const rows = sheets.flatMap((sheet) => sheet.rows).filter(keep);
   if (reading.take === 'count') return rows.length;
-  const values = rows.map((row) => row[reading.column]).filter((value) => value !== undefined && value !== '');
+  if (!reading.take || reading.take === 'sum') return Math.round(rows.reduce((sum, row) => sum + amount(row, reading.column), 0) * 100) / 100;
+  const values = rows.map((row) => row[reading.column]).filter((value) => value !== '');
   if (reading.take === 'first') return values[0] ?? '';
-  if (reading.take === 'all') return [...new Set(values)].join(', ');
-  return Math.round(values.reduce((sum, value) => sum + (Number(value) || 0), 0) * 100) / 100;
+  return [...new Set(values)].join(', ');
 }
 
 const shown = (value) => (typeof value === 'number' ? value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(value));

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import JSZip from 'jszip';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bar, bridge, browser, built, guideTab, hasBrowser, repo, serve, eventually, tidy } from './helpers.mjs';
 
@@ -20,6 +20,24 @@ describe('the bridge on the made-up page', { skip }, () => {
     tab = await guideTab(there.context);
   });
   after(tidy);
+
+  test('missing columns and unreadable amounts cannot pass as zero', async () => {
+    const book = new JSZip();
+    book.file('xl/workbook.xml', '<sheet name="Lines" r:id="1"/>');
+    book.file('xl/_rels/workbook.xml.rels', '<Relationship Id="1" Target="lines.xml"/>');
+    book.file('xl/lines.xml', '<row><c r="A1"><v>Debit</v></c><c r="B1"><v>Credit</v></c></row>' +
+      '<row><c r="A2"><v>unknown</v></c><c r="B2"/></row>');
+    writeFileSync(join(b.files, 'changed.xlsx'), await book.generateAsync({ type: 'nodebuffer' }));
+    const base = { file: 'changed', sheet: 'Lines' };
+    const items = [{ column: 'DR' }, { column: 'Debit' }, { take: 'moved', debit: 'Debit', credit: 'Credit' },
+      { take: 'count', where: { Missing: 'x' } }, { column: 'Credit' }].map(part => ({
+        label: 'Amount', read: { ...base, ...part }, equals: { value: 0 },
+      }));
+    const { results } = await b.cmd('check', { items });
+    assert.deepEqual(results.map(result => result.ok), [false, false, false, false, true]);
+    assert.match(results[0].got, /no column "DR"/);
+    assert.match(results[1].got, /not a number/);
+  });
 
   test('opens a row to look at it', async () => {
     const opened = await b.cmd('click', { target: { text: 'Biscuits bought on the tea budget' } });
