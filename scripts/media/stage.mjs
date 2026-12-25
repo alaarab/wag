@@ -59,6 +59,7 @@ export function plan(deck, wag, made, where, { hold = 3, gap = 1, lead = 0.5 } =
   const steps = [];
   let t = 0;
   const shown = deck.slides.filter((s) => !s.hidden);
+  if (!shown.length) throw new Error('The deck has no visible slides to record.');
   shown.forEach((slide, n) => {
     for (let step = -1; step < slide.steps.length; step++) {
       if (n > 0 || step > -1) moves.push(t);

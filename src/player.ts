@@ -1436,7 +1436,8 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
   // typing a slide number into the address bar jumps there
   const hashIndex = () => {
     const key = decodeURIComponent(location.hash.slice(1));
-    return names.get(key) ?? (Number.parseInt(key, 10) || 1) - 1;
+    const first = Math.max(0, deck.slides.findIndex((slide) => !slide.hidden));
+    return names.get(key) ?? (Number.parseInt(key, 10) || first + 1) - 1;
   };
   const onHash = () => player.go(hashIndex());
   window.addEventListener('hashchange', onHash);
