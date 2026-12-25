@@ -237,18 +237,19 @@ function startRecording() {
   if (recording) return { ok: true, already: true };
   const folder = join(dir, `recording-${String(Date.now()).slice(-8)}`);
   mkdirSync(join(folder, 'frames'), { recursive: true });
-  recording = { folder, began: Date.now(), frames: [], from: count, busy: false };
-  recording.timer = setInterval(async () => {
-    if (recording.busy) return;
-    recording.busy = true;
+  const current = recording = { folder, began: Date.now(), frames: [], from: count, busy: null };
+  const picture = async () => {
     const shot = await toBridge('cmd', { cmd: 'frame' });
-    if (recording && shot?.ok) {
-      const file = `frames/${String(recording.frames.length + 1).padStart(5, '0')}.jpg`;
-      writeFileSync(join(recording.folder, file), Buffer.from(shot.jpeg, 'base64'));
-      recording.frames.push({ file, t: (Date.now() - recording.began) / 1000 });
+    // one that comes after the end is only of use when there is no other
+    const late = recording !== current;
+    if (shot?.ok && (!late || !current.frames.length)) {
+      const file = `frames/${String(current.frames.length + 1).padStart(5, '0')}.jpg`;
+      writeFileSync(join(folder, file), Buffer.from(shot.jpeg, 'base64'));
+      current.frames.push({ file, t: late ? 0 : (Date.now() - current.began) / 1000 });
     }
-    if (recording) recording.busy = false;
-  }, 400);
+    current.busy = null;
+  };
+  current.timer = setInterval(() => (current.busy ??= picture()), 400);
   add({ who: 'note', text: 'Recording started.' });
   return { ok: true, folder };
 }
@@ -259,6 +260,8 @@ async function stopRecording({ gif = false, width = 960 } = {}) {
   clearInterval(done.timer);
   recording = null;
   const length = (Date.now() - done.began) / 1000;
+  // a slow page may still be at its first picture
+  if (!done.frames.length && done.busy) await Promise.race([done.busy, sleep(20000)]);
   if (!done.frames.length) return { ok: false, why: 'no pictures of the page were taken' };
   const offset = (done.began - began) / 1000;
   const said = lines.filter((l) => l.n > done.from && l.who !== 'note').map((l) => ({ ...l, t: Math.max(0, l.t - offset) }));
