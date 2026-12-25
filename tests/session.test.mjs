@@ -2,10 +2,10 @@
 // is kept for later. The session, the bridge and the answerer are separate programs, as for real;
 // the bar is read and pressed the way a person with a screen reader and a mouse would.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { askInBar, bar, browser, built, eventually, guideTab, hasBrowser, press, repo, scratch, serve, session, tidy } from './helpers.mjs';
+import { askInBar, bar, browser, built, eventually, guideTab, hasBrowser, press, repo, scratch, serve, session, sleep, tidy } from './helpers.mjs';
 
 const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to one';
 const answerer = join(repo, 'tests/support/fake-ask.sh');
@@ -128,4 +128,23 @@ describe('one session to a port', () => {
     assert.match(second.out(), /a session is already running there/);
     assert.equal(readFileSync(first.key, 'utf8'), key);
   });
+});
+
+test('Auto from a previous walk cannot advance its replacement', { timeout: 20000 }, async (t) => {
+  t.after(tidy);
+  const decks = scratch('auto');
+  for (const deck of ['before', 'after']) {
+    mkdirSync(join(decks, deck));
+    const steps = ['One', 'Two'].map(title => ({ title, lines: [] }));
+    writeFileSync(join(decks, deck, 'walk.json'), JSON.stringify({ deck, title: deck, steps }));
+  }
+  const s = await session({ decks, bridgeCommand: `"${process.execPath}" "${join(repo, 'tests/support/ready.mjs')}"` });
+  assert.equal((await s.guide('walk', 'start', 'before')).ok, true);
+  await eventually(s.lines, lines => lines.some(line => line.text.startsWith('Step 1')));
+  await s.guide('walk', 'auto');
+  assert.equal((await s.guide('walk', 'start', 'after')).ok, true);
+  await sleep(3000);
+  const { playing } = await s.guide('walk', 'list');
+  assert.equal(playing.deck, 'after');
+  assert.equal(playing.at, 1);
 });

@@ -150,12 +150,12 @@ export async function bridge({ cdp, app, args = [] }) {
 }
 
 /** A whole session: the talking half, which starts its own bridge. `guide` is the command a guide types. */
-export async function session({ cdp, app, args = [], bridgeArgs = [], env = {}, port, key, decks = built }) {
+export async function session({ cdp, app, args = [], bridgeArgs = [], bridgeCommand, env = {}, port, key, decks = built }) {
   const dir = scratch('session');
   port ??= await freePort();
   key ??= join(dir, 'key');
   const files = scratch('files');
-  const command = `"${process.execPath}" "${join(repo, 'scripts/live.mjs')}" --stdio --cdp ${cdp} --app ${app} --files "${files}" --downloads "${files}" ${bridgeArgs.join(' ')}`;
+  const command = bridgeCommand ?? `"${process.execPath}" "${join(repo, 'scripts/live.mjs')}" --stdio --cdp ${cdp} --app ${app} --files "${files}" --downloads "${files}" ${bridgeArgs.join(' ')}`;
   const child = spawn(process.execPath, [join(repo, 'scripts/session.mjs'), '--dir', dir, '--port', String(port), '--key', key, '--bridge', command, '--deck', decks, '--voice', 'none', ...args], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   started.push(child);
   let out = '';

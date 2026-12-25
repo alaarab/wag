@@ -421,12 +421,14 @@ async function startWalk(name) {
   const file = name && findWalk(name);
   if (!file) return { ok: false, why: `No walk for "${name}". Run "npm run make ${name}", build, and start the session with --deck.` };
   const made = JSON.parse(readFileSync(file, 'utf8'));
-  walk = { ...made, dir: dirname(file), at: 0, run: 0, auto: false, done: false, shown: -1, report: '', timer: null };
+  if (walk) clearTimeout(walk.timer);
+  const current = walk = { ...made, dir: dirname(file), at: 0, run: 0, auto: false, done: false, shown: -1, report: '', timer: null };
   settle();
   // the bar needs a tab the guide may act in: the first address the steps go to, in a tab of its own if need be
   const first = walk.steps.flatMap((step) => step.live?.show ?? []).find((action) => 'go' in action)?.go;
   if (first) {
     const there = await toBridge('cmd', { cmd: 'goto', to: first, app: walk.app });
+    if (walk !== current || current.run !== 0) return { ok: false, why: 'The walk changed.' };
     if (!there?.ok) return { ok: false, why: there?.why ?? 'the page did not open' };
   }
   add({ who: 'note', text: `Walk: ${walk.title}, ${walk.steps.length} steps. F8 or Next goes on, F2 asks.` });
@@ -472,8 +474,9 @@ function stepAt(to) {
  */
 async function jump(at) {
   if (!walk || !Number.isInteger(at) || at < 0 || at >= walk.steps.length) return { ok: false, why: 'There is no such step.' };
-  const run = ++walk.run;
-  const mine = () => walk && walk.run === run;
+  const current = walk;
+  const run = ++current.run;
+  const mine = () => walk === current && current.run === run;
   clearTimeout(walk.timer);
   // the page is as the steps left it only if they were played in order and no answer has moved it since
   const inOrder = walk.done && !paused && !question && !(moved.clicked || moved.went);
@@ -488,6 +491,7 @@ async function jump(at) {
   if (inOrder && was >= from && was < at) from = was + 1;
   void (async () => {
     await toBridge('cmd', { cmd: 'hush' });
+    if (!mine()) return;
     await draw({ head: `${walk.title} \u00b7 going to step ${at + 1}`, caption: 'Getting the page ready for that step.', asked: '', mark: 'One moment', busy: true, next: '', back: false });
     for (let i = 0, now = await toBridge('cmd', { cmd: 'where' }); i < 3 && mine() && now?.ok && now.dialog; i++) {
       await toBridge('cmd', { cmd: 'close' });
@@ -530,15 +534,18 @@ async function thenGo(result) {
  * what it already did on the page is not done twice.
  */
 async function arrive(at, { again = false } = {}) {
-  const run = ++walk.run;
-  const mine = () => walk && walk.run === run && !paused;
+  const current = walk;
+  const run = ++current.run;
+  const mine = () => walk === current && current.run === run && !paused;
   clearTimeout(walk.timer);
   Object.assign(walk, { at, done: false, report: '' });
   const step = walk.steps[at];
   const text = stepText(step);
   const last = at === walk.steps.length - 1;
   await toBridge('cmd', { cmd: 'hush' });
+  if (!mine()) return;
   await draw({ head: stepHead(), caption: text, asked: '', mark: '', back: at > 0, next: last ? '' : 'Next (F8)', auto: walk.auto, busy: false, menu: menu() });
+  if (!mine()) return;
   add({ who: 'note', text: `Step ${at + 1} of ${walk.steps.length}: ${step.title}` });
   // the page moves while the line is said
   // noted when it lands, even if a question has cut the step short by then; said again, the step waits for that same move
@@ -546,7 +553,7 @@ async function arrive(at, { again = false } = {}) {
   if (!moving && step.live?.show && !(again && walk.shown === at)) {
     moving = toBridge('show', { live: { show: step.live.show }, app: walk.app });
     walk.moving = { at, done: moving };
-    void moving.then((did) => did?.ok && walk && walk.at === at && (walk.shown = at));
+    void moving.then((did) => did?.ok && walk === current && current.at === at && current.moving?.done === moving && (current.shown = at));
   }
   for (const line of step.lines) {
     if (!mine()) return;
@@ -563,12 +570,14 @@ async function arrive(at, { again = false } = {}) {
   }
   if (step.live?.turn && !(shown && !shown.ok)) {
     await draw({ caption: `${text}\n\nYour click: ${step.live.turn.says}`, mark: 'Waiting for your click' });
+    if (!mine()) return;
     let got = await toBridge('turn', { live: { turn: step.live.turn }, app: walk.app });
     while (mine() && got?.ok && !got.reached) got = await toBridge('turn', { live: { turn: step.live.turn }, app: walk.app, again: true });
     if (!mine()) return;
     if (!got?.ok) under = `The guide could not wait for that click: ${got?.why ?? 'no answer'}`;
     await draw({ caption: under ? `${text}\n\n${under}` : text, mark: '' });
   }
+  if (!mine()) return;
   if (step.live?.check && !(shown && !shown.ok)) {
     const read = await toBridge('check', { live: { check: step.live.check } });
     if (!mine()) return;
@@ -584,6 +593,7 @@ async function arrive(at, { again = false } = {}) {
           : `Check: ${bad.map((r) => `${r.label}: ${r.got}${r.want ? ` does not match ${r.want}` : ''}`).join('; ')}.`;
     if (walk.report) {
       await draw({ caption: `${text}\n\n${walk.report}` });
+      if (!mine()) return;
       if (bad.length) keep('Check on this step', walk.report);
       const seconds = (await sayLine(checkLine(results.length, bad.length), { caption: false })).seconds ?? 2;
       for (const end = Date.now() + seconds * 1000; Date.now() < end && mine(); ) await sleep(150);
@@ -592,7 +602,16 @@ async function arrive(at, { again = false } = {}) {
   }
   walk.done = true;
   if (last) return void (await draw({ mark: 'End of the walkthrough' }));
-  if (walk.auto) walk.timer = setTimeout(() => mine() && void arrive(at + 1), 2500);
+  scheduleAuto(current, run);
+}
+
+function scheduleAuto(current, run) {
+  if (walk !== current || current.run !== run) return;
+  clearTimeout(current.timer);
+  if (!current.auto || !current.done || paused || current.at >= current.steps.length - 1) return;
+  current.timer = setTimeout(() => {
+    if (walk === current && current.run === run && current.auto && !paused) void arrive(current.at + 1);
+  }, 2500);
 }
 
 /** Stop for a question: the voice, the timer and whatever the step was in the middle of. */
@@ -646,10 +665,11 @@ async function resume() {
   const step = walk.steps[walk.at];
   // a step that was cut short is said again from its top, without doing twice what it already did on the page
   if (!walk.done) return void arrive(walk.at, { again: true });
+  const current = walk;
+  const run = current.run;
   const last = walk.at === walk.steps.length - 1;
   await draw({ head: stepHead(), caption: walk.report ? `${stepText(step)}\n\n${walk.report}` : stepText(step), asked: '', mark: last ? 'End of the walkthrough' : '', busy: false, next: last ? '' : 'Next (F8)' });
-  const run = walk.run;
-  if (walk.auto && !last) walk.timer = setTimeout(() => walk && walk.run === run && !paused && void arrive(walk.at + 1), 2500);
+  scheduleAuto(current, run);
 }
 
 /** Next, or F8: Continue after a question, otherwise the next step. */
@@ -708,10 +728,8 @@ async function onPage(event) {
   }
   if (event.kind === 'auto' && walk) {
     walk.auto = !walk.auto;
+    scheduleAuto(walk, walk.run);
     await draw({ auto: walk.auto });
-    const run = walk.run;
-    if (walk.auto && walk.done && !paused && walk.at < walk.steps.length - 1) walk.timer = setTimeout(() => walk && walk.run === run && !paused && void arrive(walk.at + 1), 2500);
-    if (!walk.auto) clearTimeout(walk.timer);
   }
 }
 
