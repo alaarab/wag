@@ -2,10 +2,11 @@
 // is kept for later. The session, the bridge and the answerer are separate programs, as for real;
 // the bar is read and pressed the way a person with a screen reader and a mouse would.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { askInBar, bar, browser, built, eventually, guideTab, hasBrowser, press, repo, scratch, serve, session, sleep, tidy } from './helpers.mjs';
+import { askInBar, bar, browser, built, eventually, freePort, guideTab, hasBrowser, press, repo, scratch, serve, session, sleep, tidy } from './helpers.mjs';
 
 const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to one';
 const answerer = join(repo, 'tests/support/fake-ask.sh');
@@ -147,4 +148,37 @@ test('Auto from a previous walk cannot advance its replacement', { timeout: 2000
   const { playing } = await s.guide('walk', 'list');
   assert.equal(playing.deck, 'after');
   assert.equal(playing.at, 1);
+});
+
+test('batch sessions exit with an error if the bridge stops before it is ready', async (t) => {
+  t.after(tidy);
+  for (const mode of ['--rehearse', '--film']) {
+    const dir = scratch('startup');
+    const child = spawnSync(process.execPath, [join(repo, 'scripts/session.mjs'), mode, 'sample',
+      '--bridge', 'exit 7', '--port', String(await freePort()), '--dir', dir, '--key', join(dir, 'key'), '--voice', 'none'],
+      { encoding: 'utf8', timeout: 8000, killSignal: 'SIGKILL' });
+    assert.ifError(child.error);
+    assert.equal(child.status, 1);
+    assert.match(child.stdout, /bridge stopped \(7\)/);
+  }
+});
+
+test('a forward jump keeps the dialog opened by a completed prerequisite', { skip, timeout: 45000 }, async t => {
+  t.after(tidy);
+  const site = await serve(built);
+  const there = await browser();
+  const decks = scratch('jump-dialog');
+  const steps = [
+    { title: 'Open', lines: [], live: { show: [{ go: '/app.html?month=marzember' }, { click: 'Biscuits bought on the tea budget' }] } },
+    { title: 'Inspect', lines: [], live: { show: [{ point: { css: '#headline' } }] } },
+  ];
+  mkdirSync(join(decks, 'sample'));
+  writeFileSync(join(decks, 'sample/walk.json'), JSON.stringify({ deck: 'sample', title: 'Sample', steps }));
+  const s = await session({ cdp: there.cdp, app: `${site.origin}/guide`, decks, args: ['--walk', 'sample'] });
+  const tab = await guideTab(there.context);
+  await eventually(() => s.guide('where'), result => Boolean(result.dialog));
+  assert.equal((await s.guide('walk', 'goto', '2')).ok, true);
+  await shows(tab, /End of the walkthrough/);
+  assert.match((await s.guide('where')).dialog, /Biscuits bought/);
+  assert.doesNotMatch((await bar(tab)).text, /did not get there/);
 });

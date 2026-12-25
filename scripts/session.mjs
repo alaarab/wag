@@ -67,6 +67,17 @@ const key = () => token;
 
 let bridge = null;
 let bridgeReady = false;
+let stopping = false;
+const batch = Boolean(rehearseName || filmName);
+if (batch && !bridgeCommand) {
+  console.error('A rehearsal or film needs a bridge.');
+  process.exit(1);
+}
+const startup = batch && setTimeout(() => {
+  console.error('The bridge timed out before it was ready (30 seconds).');
+  bridge?.kill();
+  stop(1);
+}, 30000);
 const asked = new Map();
 let askId = 0;
 if (bridgeCommand) {
@@ -78,7 +89,8 @@ if (bridgeCommand) {
     } catch {
       return;
     }
-    if (said.ready) {
+    if (said.ready && !bridgeReady && !stopping) {
+      clearTimeout(startup);
       bridgeReady = true;
       if (rehearseName) void rehearse(rehearseName);
       else if (filmName) void film(filmName);
@@ -90,12 +102,19 @@ if (bridgeCommand) {
     asked.get(said.id)?.(said.answer);
     asked.delete(said.id);
   });
-  bridge.on('exit', (code) => {
+  const stopped = (reason) => {
+    if (!bridge) return;
     bridgeReady = false;
     bridge = null;
     for (const done of asked.values()) done({ ok: false, why: 'the bridge stopped' });
-    console.log(`The bridge stopped (${code}).`);
-  });
+    asked.clear();
+    console.log(`The bridge stopped (${reason}).`);
+    if (batch && !stopping) stop(1);
+  };
+  bridge.on('error', error => stopped(error.message));
+  // a bridge that is gone cannot be written to: its exit says so, and the session stays up
+  bridge.stdin.on('error', () => {});
+  bridge.on('exit', (code, signal) => stopped(code ?? signal));
 }
 const toBridge = (route, body) =>
   new Promise((done) => {
@@ -488,12 +507,14 @@ async function jump(at) {
   let from = at;
   // a step that is words only needs nothing from the page
   if (walk.steps[at].live) while (from > 0 && !opens(walk.steps[from])) from--;
-  if (inOrder && was >= from && was < at) from = was + 1;
+  const reuse = inOrder && was >= from && was < at;
+  if (reuse) from = was + 1;
   void (async () => {
     await toBridge('cmd', { cmd: 'hush' });
     if (!mine()) return;
     await draw({ head: `${walk.title} \u00b7 going to step ${at + 1}`, caption: 'Getting the page ready for that step.', asked: '', mark: 'One moment', busy: true, next: '', back: false });
-    for (let i = 0, now = await toBridge('cmd', { cmd: 'where' }); i < 3 && mine() && now?.ok && now.dialog; i++) {
+    // When reusing a completed step, its open dialog is part of the prepared page.
+    for (let i = 0, now = !reuse && await toBridge('cmd', { cmd: 'where' }); i < 3 && mine() && now?.ok && now.dialog; i++) {
       await toBridge('cmd', { cmd: 'close' });
       now = await toBridge('cmd', { cmd: 'where' });
     }
@@ -1169,6 +1190,9 @@ server.on('request', async (req, res) => {
 });
 console.log(`Session console: http://127.0.0.1:${port}/?key=${token}\nTranscript: ${join(dir, 'transcript.jsonl')}   Key file: ${keyFile}`);
 function stop(code = 0) {
+  if (stopping) return;
+  stopping = true;
+  clearTimeout(startup);
   voice?.kill();
   // closing its input is how the bridge is told to stop and tidy the page
   bridge?.stdin.end();
