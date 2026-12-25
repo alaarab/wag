@@ -171,11 +171,14 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
 
   // a deck that is narrated or hands out files gets a bar under the slide; other decks keep the whole window
   const guided = !video && deck.slides.some((s) => s.narration.length > 0 || s.downloads.length > 0 || s.handout || s.live);
+  // (a laptop that only also has a touch screen has keys, so it keeps the whole window)
+  const touchNav = !video && !guided && matchMedia('(pointer: coarse)').matches;
   const narrated = deck.slides.some((s) => s.narration.length > 0);
   // set once the bar is built: where its arrows and hint go as the window changes size, and how it stops
   let placeEdges = (_middle: number) => {};
   let placeHint = (_fromBottom: number) => {};
   let stopBar = () => {};
+  let stopEdges = () => {};
   const bar = guided ? document.createElement('div') : null;
   if (bar) {
     bar.className = 'wag-bar';
@@ -184,10 +187,10 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
 
   let zoom = 1;
   const fit = () => {
-    const room = root.clientHeight - (bar?.offsetHeight ?? 0);
+    const room = root.clientHeight - (touchNav ? 68 : bar?.offsetHeight ?? 0);
     zoom = Math.min(root.clientWidth / deck.width, room / deck.height) || 1;
     frameEl.style.top = `${room / 2}px`;
-    placeEdges(room / 2);
+    placeEdges(touchNav ? room + 34 : room / 2);
     placeHint(bar?.offsetHeight ?? 0);
     frameEl.style.transform = `translate(-50%, -50%) scale(${zoom})`;
   };
@@ -539,10 +542,45 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
 
   let drawBar = () => {};
   let openAsk = () => {};
+  if (bar || touchNav) {
+    style.textContent += BAR_CSS;
+    // Touch-only decks need navigation even when there is no narration bar.
+    const edges = [
+      [goBack, ICON.prev, 'Back', 'left'],
+      [() => player.next(), ICON.next, 'Next', 'right'],
+    ] as const;
+    const edgeButtons = edges.map(([act, d, label, side]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'wag-edge';
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.innerHTML = `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+      b.style[side] = '14px';
+      b.addEventListener('click', () => {
+        act();
+        b.blur();
+      });
+      root.append(b);
+      return b;
+    });
+    let idle = 0;
+    const wake = () => {
+      for (const b of edgeButtons) b.classList.add('on');
+      window.clearTimeout(idle);
+      idle = window.setTimeout(() => edgeButtons.forEach((b) => b.classList.remove('on')), 2200);
+    };
+    if (touchNav) edgeButtons.forEach((b) => b.classList.add('on'));
+    else root.addEventListener('pointermove', wake);
+    stopEdges = () => {
+      root.removeEventListener('pointermove', wake);
+      window.clearTimeout(idle);
+    };
+    placeEdges = (middle: number) => edgeButtons.forEach((b) => (b.style.top = `${middle}px`));
+
+    fit();
+  }
   if (bar) {
-    const css = document.createElement('style');
-    css.textContent = BAR_CSS;
-    bar.append(css);
     const icon = (d: string, solid = false) => `<svg viewBox="0 0 24 24"${solid ? ' class="wag-solid"' : ''}><path d="${d}"/></svg>`;
     const button = (html: string, title: string, act: () => void) => {
       const b = document.createElement('button');
@@ -667,35 +705,6 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
     askButton.className = 'wag-ask';
     row.append(prev, count, next, title, ...liveButtons, askButton, play, again, speedButton, autoButton, captionButton, time, fileButton);
     bar.append(lineEl, timeline, row, files, livePanel, askPanel);
-
-    // big arrows at the sides of the slide while the mouse moves over it
-    const edges = [
-      [goBack, ICON.prev, 'Back', 'left'],
-      [() => player.next(), ICON.next, 'Next', 'right'],
-    ] as const;
-    const edgeButtons = edges.map(([act, d, label, side]) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'wag-edge';
-      b.title = label;
-      b.setAttribute('aria-label', label);
-      b.innerHTML = `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
-      b.style[side] = '14px';
-      b.addEventListener('click', () => {
-        act();
-        b.blur();
-      });
-      root.append(b);
-      return b;
-    });
-    let idle = 0;
-    const wake = () => {
-      for (const b of edgeButtons) b.classList.add('on');
-      window.clearTimeout(idle);
-      idle = window.setTimeout(() => edgeButtons.forEach((b) => b.classList.remove('on')), 2200);
-    };
-    root.addEventListener('pointermove', wake);
-    placeEdges = (middle: number) => edgeButtons.forEach((b) => (b.style.top = `${middle}px`));
 
     // say once how to move, then get out of the way
     const hint = document.createElement('div');
@@ -854,7 +863,12 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
     new Set([...stage.slide.steps.slice(0, stage.step + 1), ...(stage.current ? [stage.current] : []), ...stage.transient]);
 
   function buildView(el: Element): View {
-    const node = document.createElement('div');
+    const button = !el.decor && el.click !== undefined && !['field', 'choice', 'scene'].includes(el.kind);
+    const node = document.createElement(button ? 'button' : 'div');
+    if (node instanceof HTMLButtonElement) {
+      node.type = 'button';
+      Object.assign(node.style, { appearance: 'none', background: 'transparent', border: '0', padding: '0', fontFamily: 'inherit' });
+    }
     Object.assign(node.style, {
       position: 'absolute',
       left: '0',
@@ -1054,11 +1068,14 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
   function buildChoice(node: HTMLElement, el: Element, name: string) {
     if (!gathered.has(name)) gathered.set(name, '');
     Object.assign(node.style, { gap: '12px', flexWrap: 'wrap', alignContent: 'flex-start' });
+    node.setAttribute('role', 'group');
+    node.setAttribute('aria-label', name);
     const pills = (el.options ?? []).map((option) => {
-      const pill = document.createElement('div');
+      const pill = document.createElement('button');
+      pill.type = 'button';
       pill.className = 'wag-option';
       pill.textContent = option;
-      Object.assign(pill.style, { padding: '0.5em 1.1em', borderRadius: '999px', cursor: 'pointer' });
+      Object.assign(pill.style, { font: 'inherit', border: '0', padding: '0.5em 1.1em', borderRadius: '999px', cursor: 'pointer' });
       pill.addEventListener('click', () => {
         answers.set(name, option);
         animate(pill, { scale: [0.88, 1] }, { type: 'spring', stiffness: 420, damping: 14 });
@@ -1070,7 +1087,8 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
       for (const pill of pills) {
         const picked = pill.textContent === gathered.get(name);
         pill.style.backgroundColor = picked ? el.base.fill : 'rgba(148,163,184,0.2)';
-        pill.style.color = picked ? '#0b0a12' : '';
+        pill.style.color = picked ? '#0b0a12' : 'inherit';
+        pill.setAttribute('aria-pressed', String(picked));
       }
     };
     answers.on((changed) => {
@@ -1409,9 +1427,10 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
   }
 
   const onKey = (e: KeyboardEvent) => {
-    // keys typed into a field belong to the field
+    // keys typed into a field belong to the field, and Space and Enter to the button they press
     const target = e.target instanceof HTMLElement ? e.target : null;
-    if (target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+    if (target && (target.isContentEditable || target.closest('input, textarea, select, video[controls]'))) return;
+    if ((e.key === ' ' || e.key === 'Enter') && target?.closest('button, [role="button"]')) return;
     // in a narrated deck Space pauses and carries on, the way it does in a video
     if (e.key === ' ' && bar && narrated) playPause();
     else if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) player.next();
@@ -1432,11 +1451,16 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
     e.preventDefault();
   };
   window.addEventListener('keydown', onKey);
+  // a button pressed with the pointer gives the keys back to the deck, so Space goes on moving through it
+  frameEl.addEventListener('click', (e) => {
+    if (e.detail > 0 && e.target instanceof Element) e.target.closest('button')?.blur();
+  });
 
   // typing a slide number into the address bar jumps there
   const hashIndex = () => {
     const key = decodeURIComponent(location.hash.slice(1));
-    return names.get(key) ?? (Number.parseInt(key, 10) || 1) - 1;
+    const first = Math.max(0, deck.slides.findIndex((slide) => !slide.hidden));
+    return names.get(key) ?? (Number.parseInt(key, 10) || first + 1) - 1;
   };
   const onHash = () => player.go(hashIndex());
   window.addEventListener('hashchange', onHash);
@@ -1471,6 +1495,7 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
       hush();
       leaveLive();
       stopBar();
+      stopEdges();
       for (const stage of stages) quiet(stage);
       bar?.remove();
       root.querySelectorAll('.wag-edge, .wag-hint').forEach((el) => el.remove());

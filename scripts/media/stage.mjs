@@ -59,6 +59,7 @@ export function plan(deck, wag, made, where, { hold = 3, gap = 1, lead = 0.5 } =
   const steps = [];
   let t = 0;
   const shown = deck.slides.filter((s) => !s.hidden);
+  if (!shown.length) throw new Error('The deck has no visible slides to record.');
   shown.forEach((slide, n) => {
     for (let step = -1; step < slide.steps.length; step++) {
       if (n > 0 || step > -1) moves.push(t);
@@ -80,7 +81,7 @@ export function plan(deck, wag, made, where, { hold = 3, gap = 1, lead = 0.5 } =
 }
 
 /** Open the deck on its stage. `size` is the shorter side of the pictures, in pixels. */
-export async function openStage(where, { size = 1080, look } = {}) {
+export async function openStage(where, { size = 1080, look, onMediaError } = {}) {
   const browserPath = findBrowser();
   if (!browserPath) throw new Error('No Chromium found: install one, or set WAG_BROWSER to its path.');
   // vite says nothing itself: a deck that does not load is reported by whoever opened the stage
@@ -97,17 +98,68 @@ export async function openStage(where, { size = 1080, look } = {}) {
     const page = await browser.newPage({ viewport: { width: deck.width, height: deck.height }, deviceScaleFactor: scale, reducedMotion: 'no-preference' });
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    if (onMediaError) await page.exposeFunction('wagMediaError', onMediaError);
     await page.clock.install({ time: 0 });
-    await page.goto(`${origin}/?deck=${encodeURIComponent(where.name)}&video${look ? `&look=${encodeURIComponent(look)}` : ''}`);
+    await page.goto(`${origin}/?deck=${encodeURIComponent(where.name)}&video${look ? `&look=${encodeURIComponent(look)}` : ''}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.waitForFunction(() => window.wagVideo || document.querySelector('pre'), null, { polling: 100, timeout: 30_000 });
     if (!(await page.evaluate(() => Boolean(window.wagVideo)))) throw new Error(`The deck did not load: ${await page.evaluate(() => document.querySelector('pre')?.textContent ?? 'no reason given')}`);
-    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => {
+      // The stage clock stops between frames. AbortSignal uses real elapsed time.
+      window.wagWait = (promise, what) => new Promise((resolve, reject) => {
+        const signal = AbortSignal.timeout(15000);
+        signal.onabort = () => reject(new Error(`Timed out waiting for ${what}`));
+        promise.then(resolve, reject).finally(() => { signal.onabort = null; });
+      });
+      return window.wagWait(document.fonts.ready.then(() => true), 'fonts');
+    });
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
 
     // Animations the compositor runs (Motion's springs and fades, CSS transitions) do not follow the
     // page's clock, so each frame sets them to where they would be by now, from when each one began.
     await page.evaluate(() => {
       const began = new WeakMap();
+      const decoded = new WeakMap();
+      const failed = new WeakMap();
+      const event = (video, name) => new Promise((resolve, reject) => {
+        const listeners = new AbortController();
+        const finish = (error) => {
+          listeners.abort();
+          if (error) reject(error);
+          else resolve();
+        };
+        video.addEventListener(name, () => finish(), { signal: listeners.signal });
+        video.addEventListener('error', () => finish(new Error('video failed to load')), { signal: listeners.signal });
+      });
+      const ready = async (media, now) => {
+        const url = media.currentSrc || media.src;
+        if (failed.get(media) === url) return;
+        try {
+          if (media instanceof HTMLImageElement) {
+            if (decoded.get(media) !== url) {
+              await window.wagWait(media.decode(), 'image decoding');
+              decoded.set(media, url);
+            }
+            return;
+          }
+          if (media.error) throw new Error('video failed to load');
+          if (media.readyState < 2) await window.wagWait(event(media, 'loadeddata'), 'video data');
+          if (!Number.isFinite(media.duration) || media.duration <= 0 || !media.videoWidth) throw new Error('invalid video');
+          if (!began.has(media)) {
+            began.set(media, now);
+            media.pause();
+          }
+          const local = (now - began.get(media)) / 1000;
+          const time = media.loop ? local % media.duration : Math.min(local, media.duration);
+          if (media.currentTime !== time) media.currentTime = time;
+          if (media.seeking) await window.wagWait(event(media, 'seeked'), 'video seek');
+        } catch (error) {
+          failed.set(media, url);
+          const what = `${url}: ${error.message}`;
+          const index = window.wagPlayer.index;
+          if (!window.wagMediaError) throw new Error(`Slide ${index + 1}: ${what}`);
+          await window.wagMediaError(index, what);
+        }
+      };
       window.wagFrame = async (now) => {
         for (const a of document.getAnimations()) {
           if (!began.has(a)) {
@@ -120,21 +172,11 @@ export async function openStage(where, { size = 1080, look } = {}) {
           if (Number.isFinite(end) && local >= end) a.finish();
           else a.currentTime = local;
         }
-        const films = [...document.querySelectorAll('video')].filter((v) => v.offsetParent && v.duration);
-        await Promise.all(films.map((v) => {
-          if (!began.has(v)) {
-            began.set(v, now);
-            v.pause();
-          }
-          const local = (now - began.get(v)) / 1000;
-          v.currentTime = v.loop ? local % v.duration : Math.min(local, v.duration);
-          return new Promise((done) => v.addEventListener('seeked', done, { once: true }));
-        }));
-        // a typeface is fetched the first time a slide uses it: lay the page out, then wait for it
+        // Only the slides on stage need media. A hidden slide may never be visited.
+        const media = [...document.querySelectorAll('img, video')].filter((item) => item.getClientRects().length);
+        await Promise.all(media.map((item) => ready(item, now)));
         void document.body.offsetHeight;
-        await document.fonts.ready;
-        // a picture that is still on its way would be missing from this frame
-        await Promise.all([...document.images].filter((img) => !img.complete).map((img) => new Promise((done) => (img.onload = img.onerror = done))));
+        await window.wagWait(document.fonts.ready, 'fonts');
       };
       window.wagPlayer = window.wagVideo.start();
     });

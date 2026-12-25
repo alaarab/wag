@@ -108,8 +108,12 @@ let mine = false;
 let adopted = true;
 const samePage = (a, b) => {
   try {
-    const [x, y] = [new URL(a), new URL(b)];
-    return x.origin === y.origin && x.pathname.replace(/\/$/, '') === y.pathname.replace(/\/$/, '');
+    // the query and the hash count: they often say which record is open
+    const whole = (address) => {
+      const { origin, pathname, search, hash } = new URL(address);
+      return origin + pathname.replace(/\/$/, '') + search + hash;
+    };
+    return whole(a) === whole(b);
   } catch {
     return false;
   }
@@ -180,7 +184,12 @@ async function tab() {
       // (noted when it began: the step may be over by the time it ends), or else by its own name
       const names = new Map();
       const stopped = new Set();
-      session.on('Browser.downloadWillBegin', (event) => (stopIfOurs(event) ? stopped.add(event.guid) : names.set(event.guid, { name: event.suggestedFilename, as: wanted?.as })));
+      session.on('Browser.downloadWillBegin', (event) => {
+        if (stopIfOurs(event)) return stopped.add(event.guid);
+        const request = wanted && !wanted.guid ? wanted : null;
+        if (request) request.guid = event.guid;
+        names.set(event.guid, { name: event.suggestedFilename, request });
+      });
       session.on('Browser.downloadProgress', (event) => {
         const folder = liveSession ? downloadsDir : filesDir;
         // a small file can finish before the cancel reaches the browser: the stopped download is then removed here
@@ -189,18 +198,11 @@ async function tab() {
           rmSync(join(folder, event.guid), { force: true });
           return;
         }
-        if (event.state !== 'completed' || !names.has(event.guid)) return;
-        const { name, as } = names.get(event.guid);
+        if (!['completed', 'canceled'].includes(event.state) || !names.has(event.guid)) return;
+        const { name, request } = names.get(event.guid);
         names.delete(event.guid);
-        const file = join(folder, as ? as + extname(name) : name);
-        try {
-          renameSync(join(folder, event.guid), file);
-        } catch {
-          return;
-        }
-        lastDownload = { name, file, at: Date.now() };
-        kept.set(name, file);
-        if (as) kept.set(as, file);
+        if (event.state === 'canceled') return request?.finish('Download canceled');
+        keepFile(join(folder, event.guid), folder, name, request);
       });
     }
   }
@@ -248,7 +250,9 @@ async function wire(target) {
  */
 async function tabToGo(to) {
   if (!liveSession) return '';
-  if (mine || blank(page.url()) || samePage(page.url(), to)) {
+  // an empty tab the guide fills is its own from then on, whatever address it goes to next
+  if (blank(page.url())) mine = true;
+  if (mine || samePage(page.url(), to)) {
     adopted = true;
     return '';
   }
@@ -297,16 +301,36 @@ let wanted = null;
 let acting = false;
 let stoppedFiles = [];
 let lastDownload = null;
+function keepFile(temp, folder, name, request) {
+  // A late completion must never replace the file for a newer use of the alias.
+  if (request && request !== wanted) return rmSync(temp, { force: true });
+  const file = join(folder, request?.as ? request.as + extname(name) : name);
+  try {
+    renameSync(temp, file);
+  } catch (error) {
+    request?.finish(error.message);
+    return;
+  }
+  lastDownload = { name, file, at: Date.now() };
+  kept.set(name, file);
+  if (request?.as) kept.set(request.as, file);
+  request?.finish();
+}
+
 async function keepDownload(download) {
-  // set off by the guide's own press in a live session: it is being stopped, not kept
   if (liveSession && acting) return void download.cancel().catch(() => {});
-  const name = wanted?.as ? wanted.as + extname(download.suggestedFilename()) : download.suggestedFilename();
-  const file = join(wanted?.dir ?? downloadsDir, name);
-  // in a windowless browser the browser itself writes the file (see tab()) and this fails; that path keeps it
-  if (!(await download.saveAs(file).then(() => true, () => false))) return;
-  lastDownload = { name: download.suggestedFilename(), file, at: Date.now() };
-  if (wanted?.as) kept.set(wanted.as, file);
-  kept.set(download.suggestedFilename(), file);
+  // Headless Chromium writes the file under its download GUID (see tab()).
+  if (!windowed) return;
+  const request = wanted && !wanted.download ? wanted : null;
+  if (request) request.download = download;
+  const folder = request ? filesDir : downloadsDir;
+  const temp = join(folder, randomBytes(16).toString('hex'));
+  try {
+    await download.saveAs(temp);
+    keepFile(temp, folder, download.suggestedFilename(), request);
+  } catch (error) {
+    request?.finish(error.message);
+  }
 }
 
 /**
@@ -357,7 +381,8 @@ async function sendingOnlyReads(work) {
   const gate = (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method()) || readsWithPost.some((prefix) => path.startsWith(prefix))) return route.continue();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return route.continue();
+    if (request.method() === 'POST' && readsWithPost.some((prefix) => path.startsWith(prefix))) return route.continue();
     // Two things a browser sends by itself are not the press sending anything, and go through: its
     // report that a page broke its own content rules, and the renewal of a sign-in that is running out.
     if (isBrowserReport(request) || /(^|&)grant_type=refresh_token(&|$)/.test(request.postData() ?? '')) return route.continue();
@@ -490,12 +515,12 @@ function ringInPage(el, [note, tone, subtle]) {
   place();
 }
 
-async function ring(target, note, tone = '#8ab4ff') {
+async function ring(target, note, tone = '#8ab4ff', timeout = 6000) {
   const found = locate(target);
   // said in words, with what was looked for: a rehearsal or a guide reads this to know what to fix
-  await found.waitFor({ state: 'visible', timeout: 6000 }).catch((error) => {
+  await found.waitFor({ state: 'visible', timeout }).catch((error) => {
     const within = typeof target === 'object' && target.within ? ` in the ${target.within}` : '';
-    throw new Error(/Timeout/.test(error.message) ? `"${words(target)}" did not show on the page${within} within 6 seconds.` : error.message);
+    throw new Error(/Timeout/.test(error.message) ? `"${words(target)}" did not show on the page${within} within ${timeout / 1000} seconds.` : error.message);
   });
   await found.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
   await found.evaluate(ringInPage, [note ?? '', tone, filming?.preset === 'subtle']);
@@ -560,7 +585,7 @@ async function until(expect, ms) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await holds(expect)) return true;
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(Math.min(300, Math.max(0, end - Date.now())));
   }
   return holds(expect);
 }
@@ -599,7 +624,7 @@ async function act(action, base) {
     const to = /^https?:/.test(action.go) ? action.go : `${appOverride ?? base ?? ''}${action.go}`;
     const where = await tabToGo(to);
     await clear();
-    if (page.url() !== to) await page.goto(to, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    if (!samePage(page.url(), to)) await page.goto(to, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await drawBar();
     return `Opened ${new URL(to).pathname}${new URL(to).search}${where}`;
@@ -673,17 +698,22 @@ async function act(action, base) {
   }
   if ('download' in action) {
     if (liveSession) throw new Refused('In a live session a download is your own click, so the file lands in your Downloads. The guide rings the button and waits.');
+    // from here on the name means this download: an earlier file is never read in its place
+    kept.set(action.as, null);
     const found = await ring(action.download);
     await guard(found);
     await watched(700);
     await clear();
-    wanted = { as: action.as, dir: filesDir };
+    const saved = new Promise((finish) => { wanted = { as: action.as, finish }; });
+    let timer;
     try {
-      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 45000 }), found.click({ timeout: 15000 })]);
-      const until = Date.now() + 15000;
-      while (!kept.has(action.as) && Date.now() < until) await page.waitForTimeout(200);
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 45000 }), lookOnly(() => found.click({ timeout: 15000 }))]);
+      const timeout = new Promise((done) => { timer = setTimeout(() => done('The download did not finish within 60 seconds'), 60000); });
+      const error = await Promise.race([saved, timeout]);
+      if (error) throw new Error(error);
       return `Downloaded ${download.suggestedFilename()}`;
     } finally {
+      clearTimeout(timer);
       wanted = null;
     }
   }
@@ -696,7 +726,7 @@ async function act(action, base) {
   }
   if ('press' in action) {
     mayActHere('press Escape');
-    await page.keyboard.press('Escape');
+    await lookOnly(() => page.keyboard.press('Escape'));
     return 'Closed it';
   }
   if ('wait' in action) {
@@ -999,7 +1029,7 @@ async function drawBar() {
 // ---- workbooks --------------------------------------------------------------------------------
 
 function fileFor(name) {
-  const file = kept.get(name) ?? [name, `${name}.xlsx`].map((n) => join(filesDir, n)).find(existsSync);
+  const file = kept.has(name) ? kept.get(name) : [name, `${name}.xlsx`].map((n) => join(filesDir, n)).find(existsSync);
   if (!file) throw new Error(`There is no file called "${name}" yet. Download it first.`);
   return file;
 }
@@ -1052,7 +1082,7 @@ function workbook(file) {
       if (!headings) headings = cells;
       else if (!formula) rows.push(Object.fromEntries(Object.entries(headings).map(([column, heading]) => [heading, cells[column] ?? ''])));
     }
-    sheets.push({ name, rows });
+    sheets.push({ name, headings: Object.values(headings ?? {}), rows });
   }
   return sheets;
 }
@@ -1068,12 +1098,12 @@ function figure(value) {
   return m[1] ? -n : n;
 }
 
-async function read(reading, onlySheet) {
+async function read(reading, onlySheet, load) {
   if ('value' in reading) return reading.value;
   if ('add' in reading) {
     let total = 0;
-    for (const part of reading.add) total += figure(await read(part, onlySheet)) ?? NaN;
-    for (const part of reading.minus ?? []) total -= figure(await read(part, onlySheet)) ?? NaN;
+    for (const part of reading.add) total += figure(await read(part, onlySheet, load)) ?? NaN;
+    for (const part of reading.minus ?? []) total -= figure(await read(part, onlySheet, load)) ?? NaN;
     if (Number.isNaN(total)) throw new Error('one of the figures to add could not be read');
     return Math.round(total * 100) / 100;
   }
@@ -1083,51 +1113,81 @@ async function read(reading, onlySheet) {
     return reading.pick ? (new RegExp(reading.pick).exec(said)?.[1] ?? '') : said;
   }
   const wanted = new RegExp(`^${reading.sheet.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
-  const sheets = workbook(fileFor(reading.file)).filter((sheet) => wanted.test(sheet.name) && (!onlySheet || sheet.name === onlySheet));
+  const sheets = load(reading.file).filter((sheet) => wanted.test(sheet.name) && (!onlySheet || sheet.name === onlySheet));
   if (!sheets.length) throw new Error(`"${reading.file}" has no sheet called "${onlySheet ?? reading.sheet}"`);
+  const debit = reading.debit ?? 'DR';
+  const credit = reading.credit ?? 'CR';
+  const required = Object.keys(reading.where ?? {});
+  if (reading.take === 'moved') required.push(debit, credit);
+  else if (reading.take !== 'count') required.push(reading.column);
+  for (const sheet of sheets) {
+    for (const column of required) {
+      if (!sheet.headings.includes(column)) throw new Error(`Sheet "${sheet.name}" has no column "${column}"`);
+    }
+  }
+  const amount = (row, column) => {
+    const value = row[column];
+    if (value === '') return 0;
+    const n = Number(value);
+    if (!value.trim() || !Number.isFinite(n)) throw new Error(`"${value}" in column "${column}" is not a number`);
+    return n;
+  };
   const keep = (row) => Object.entries(reading.where ?? {}).every(([column, value]) => row[column] === value);
   if (reading.take === 'moved') {
     // pairs are counted within a sheet, so a sheet's own first line starts its first pair
     let cents = 0;
     for (const sheet of sheets) {
       sheet.rows.forEach((row, i) => {
-        if (i % 2 === 0 && keep(row)) cents += Math.round(((Number(row[reading.credit ?? 'CR']) || 0) - (Number(row[reading.debit ?? 'DR']) || 0)) * 100);
+        if (i % 2 === 0 && keep(row)) cents += Math.round((amount(row, credit) - amount(row, debit)) * 100);
       });
     }
     return cents / 100;
   }
   const rows = sheets.flatMap((sheet) => sheet.rows).filter(keep);
   if (reading.take === 'count') return rows.length;
-  const values = rows.map((row) => row[reading.column]).filter((value) => value !== undefined && value !== '');
+  if (!reading.take || reading.take === 'sum') return Math.round(rows.reduce((sum, row) => sum + amount(row, reading.column), 0) * 100) / 100;
+  const values = rows.map((row) => row[reading.column]).filter((value) => value !== '');
   if (reading.take === 'first') return values[0] ?? '';
-  if (reading.take === 'all') return [...new Set(values)].join(', ');
-  return Math.round(values.reduce((sum, value) => sum + (Number(value) || 0), 0) * 100) / 100;
+  return [...new Set(values)].join(', ');
 }
 
 const shown = (value) => (typeof value === 'number' ? value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(value));
 
 /** Sheet names a file reading matches, for a check made once per sheet. */
-function sheetsOf(reading) {
+function sheetsOf(reading, load) {
   const wanted = new RegExp(`^${reading.sheet.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
-  return workbook(fileFor(reading.file)).map((sheet) => sheet.name).filter((name) => wanted.test(name));
+  return load(reading.file).map((sheet) => sheet.name).filter((name) => wanted.test(name));
 }
 
-async function check(item) {
+// Keep one snapshot per file across both sides, sums and per-sheet checks in this request.
+async function checkAll(items) {
+  const books = new Map();
+  const load = (name) => {
+    const file = fileFor(name);
+    if (!books.has(file)) books.set(file, workbook(file));
+    return books.get(file);
+  };
+  const results = [];
+  for (const item of items) results.push(...(await check(item, load)));
+  return results;
+}
+
+async function check(item, load) {
   if (item.when && !(await holds(item.when))) return [{ label: item.label, ok: true, skipped: true, got: '', want: '' }];
   if (item.each && 'file' in item.read) {
     let names;
     try {
-      names = sheetsOf(item.read);
+      names = sheetsOf(item.read, load);
     } catch (error) {
       return [{ label: item.label, ok: false, got: `could not read: ${error.message.split('\n')[0]}`, want: '' }];
     }
     const out = [];
-    for (const name of names) out.push(...(await check({ ...item, each: false, label: `${item.label}, ${name}`, sheet: name })));
+    for (const name of names) out.push(...(await check({ ...item, each: false, label: `${item.label}, ${name}`, sheet: name }, load)));
     return out.length ? out : [{ label: item.label, ok: false, got: 'no sheet matched', want: '' }];
   }
   try {
-    let got = await read(item.read, item.sheet);
-    let want = await read(item.equals, 'file' in item.equals ? item.sheet : undefined);
+    let got = await read(item.read, item.sheet, load);
+    let want = await read(item.equals, 'file' in item.equals ? item.sheet : undefined, load);
     // when either side is a number, both are read as figures
     if (typeof got === 'number' || typeof want === 'number') {
       got = figure(got);
@@ -1251,9 +1311,7 @@ const commands = {
     return { did: await act({ download: target, as }), file: kept.get(as) };
   },
   async check({ items }) {
-    const results = [];
-    for (const item of items) results.push(...(await check(item)));
-    return { results };
+    return { results: await checkAll(items) };
   },
   /**
    * For building only: press a download button and keep the file without the browser ever
@@ -1263,6 +1321,7 @@ const commands = {
    */
   async capture({ target, as }) {
     if (liveSession) throw new Refused('In a live session a download is your own click.');
+    kept.set(as, null);
     const found = await ring(target);
     await guard(found);
     await clear();
@@ -1303,7 +1362,7 @@ const commands = {
       );
     });
     try {
-      await found.click({ timeout: 15000 });
+      await lookOnly(() => found.click({ timeout: 15000 }));
       const end = Date.now() + 90000;
       while (Date.now() < end && !(await page.evaluate(() => Boolean(window.__wagCatch.got)))) {
         if ((lastDownload?.at ?? 0) > before) throw new Error(`The browser downloaded ${lastDownload.name} itself; it was kept, but it was not caught quietly`);
@@ -1402,8 +1461,10 @@ const routes = {
         unwatched = false;
       }
     }),
-  turn: ({ live, app, again, peek }) =>
-    inTurn(async () => {
+  turn: ({ live, app, again, peek, waitMs }) => {
+    const end = Number.isFinite(waitMs) ? Date.now() + Math.min(20000, waitMs) : null;
+    return inTurn(async () => {
+      if (end !== null && Date.now() >= end) return { ok: true, reached: false };
       await tab();
       try {
         // a rehearsal only asks whether the page is already there: nothing is rung and nothing is waited for
@@ -1412,16 +1473,17 @@ const routes = {
         if (!again) {
           // already there, because the guide did it or the viewer was ahead: nothing to ring or wait for
           if (!live.turn.until.file && (await holds(live.turn.until))) return { ok: true, reached: true, already: true };
-          await ring(live.turn.point, `Your turn. ${live.turn.says}`, '#ffc46b');
+          await ring(live.turn.point, `Your turn. ${live.turn.says}`, '#ffc46b', end === null ? 6000 : Math.max(1, Math.min(6000, end - Date.now())));
           turnBegan = Date.now();
         }
-        const reached = await until({ ...live.turn.until, since: turnBegan }, 20000);
+        const reached = await until({ ...live.turn.until, since: turnBegan }, end === null ? 20000 : Math.max(0, end - Date.now()));
         if (reached) await clear();
         return { ok: true, reached };
       } catch (error) {
         return { ok: false, why: error.message.split('\n')[0] };
       }
-    }),
+    });
+  },
   /**
    * The recorded run: plays a step's `demo` (or its `show`) with no refusals, which is only safe
    * because it refuses to start anywhere but a made-up copy served from this machine.
@@ -1448,9 +1510,7 @@ const routes = {
   check: ({ live }) =>
     inTurn(async () => {
       await tab();
-      const results = [];
-      for (const item of live.check ?? []) results.push(...(await check(item)));
-      return { ok: true, results };
+      return { ok: true, results: await checkAll(live.check ?? []) };
     }),
   clear: () => inTurn(async () => ({ ok: true, cleared: Boolean(await clear()) })),
   /** what the bar on the page was told since the last call (a bridge on its own input and output writes these out as they happen) */

@@ -19,7 +19,8 @@
 import type { Accent, Enter, MotionConfig, SlideTransition } from './scene';
 import type { Theme } from './theme';
 
-export type Mood = 'calm' | 'bold' | 'playful' | 'serious' | 'warm' | 'cool';
+export const MOODS = ['calm', 'bold', 'playful', 'serious', 'warm', 'cool'] as const;
+export type Mood = (typeof MOODS)[number];
 export interface FreshOptions {
   mood?: Mood;
   /** a colour the look is built around, such as a brand's own */

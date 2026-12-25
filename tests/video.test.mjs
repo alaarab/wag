@@ -6,6 +6,12 @@ import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { hasBrowser, repo, scratch, tidy } from './helpers.mjs';
 
+import { plan } from '../scripts/media/stage.mjs';
+
+test('a recording needs a visible slide', () => {
+  assert.throws(() => plan({ slides: [{ hidden: true }] }), /no visible slides/);
+});
+
 const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to one';
 
 /** The colour in the middle of the frame at this second, as [r, g, b]. */
@@ -19,7 +25,7 @@ describe('a deck to video', { skip }, () => {
     const decks = join(dir, 'decks');
     mkdirSync(decks);
     writeFileSync(join(decks, 'reel.ts'), `import { deck, slide } from 'wag';
-export default deck({}, [slide({ bg: '#ff0000' }, []), slide({ bg: '#0000ff' }, [])]);
+export default deck({}, [slide({ hidden: true, bg: '#00ff00' }, []), slide({ bg: '#ff0000' }, []), slide({ bg: '#0000ff' }, [])]);
 `);
     const out = join(dir, 'reel.mp4');
     const env = { ...process.env, WAG_DECKS: decks, ...(process.env.WAG_TEST_BROWSER ? { WAG_BROWSER: process.env.WAG_TEST_BROWSER } : {}) };

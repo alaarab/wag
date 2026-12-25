@@ -1,9 +1,16 @@
-// Before the tests: the made-up decks, built into tests/.out. The guided deck's walk is made first,
-// so a session can play it. No voice is needed: without one the lines are only shown.
+// Before the tests: only the made-up decks, built into tests/.out. Make the
+// guided walk without a voice, even on a machine set up for paid narration.
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
-const run = (args, env = {}) => execFileSync(process.execPath, args, { cwd: repo, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, ...env } });
-run(['scripts/make.mjs', 'guided']);
-run(['node_modules/vite/bin/vite.js', 'build', '--logLevel', 'warn'], { WAG_OUT: 'tests/.out', WAG_DECKS: '' });
+export function prepare(run = execFileSync, parent = process.env) {
+  const env = Object.fromEntries(Object.entries(parent).filter(([key]) => !/^(WAG_|ELEVENLABS_)/i.test(key)));
+  // An empty model path explicitly disables local synthesis too.
+  Object.assign(env, { WAG_DECKS: '', WAG_TTS: 'piper', WAG_VOICE: '', WAG_OUT: 'tests/.out' });
+  const options = { cwd: repo, stdio: ['ignore', 'ignore', 'inherit'], env };
+  run(process.execPath, ['scripts/make.mjs', 'guided'], options);
+  run(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--logLevel', 'warn'], options);
+}
+
+if (import.meta.main) prepare();

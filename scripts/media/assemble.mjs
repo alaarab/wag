@@ -20,7 +20,9 @@
 // voice said it, and the bed is measured and set under it, whatever track it is. With nothing said
 // the bed is the sound, so it takes the voice's place.
 import { spawn, spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
 
 const clock = (t) => {
   const ms = Math.round(Math.max(0, t) * 1000);
@@ -58,7 +60,9 @@ const inFilter = (path) => path.replace(/[\\:',[\]]/g, (c) => `\\${c}`);
 export function assemble({ pictures, length, out, lines = [], music, captions, label, width, height, shape }) {
   const heard = lines.filter((l) => l.file);
   const subtitles = captions && lines.length ? out.replace(/\.[^./]+$/, '') + '.srt' : null;
-  if (subtitles) writeFileSync(subtitles, srt(lines));
+  const temp = join(dirname(out), `.wag-${randomUUID()}`);
+  const movie = temp + extname(out);
+  const captionsFile = temp + '.srt';
 
   const inputs = pictures.pipe
     ? ['-f', 'image2pipe', '-framerate', String(pictures.pipe), '-c:v', 'mjpeg', '-i', '-']
@@ -71,7 +75,7 @@ export function assemble({ pictures, length, out, lines = [], music, captions, l
   const [w, h] = shape ?? [width ?? 16, height ?? 9];
   const captionSize = Math.round(((15 * Math.min(w, h)) / h) * 10) / 10;
   // the picture: one steady rate, the size asked for, the label and the captions drawn on
-  const video = [pictures.pipe ? '' : 'fps=30', width && height ? `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1` : width ? `scale=${width}:-2` : '', label ? `drawtext=text='${label.replace(/[':\\]/g, ' ')}':x=24:y=24:fontsize=30:fontcolor=white:box=1:boxcolor=0xb45309@0.92:boxborderw=12` : '', captions === 'burn' && subtitles ? `subtitles=filename=${inFilter(subtitles)}:force_style='FontName=Sans,FontSize=${captionSize},PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=3,Outline=5,Shadow=0,MarginV=22'` : '']
+  const video = [pictures.pipe ? '' : 'fps=30', width && height ? `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1` : width ? `scale=${width}:-2` : '', label ? `drawtext=text='${label.replace(/[':\\]/g, ' ')}':x=24:y=24:fontsize=30:fontcolor=white:box=1:boxcolor=0xb45309@0.92:boxborderw=12` : '', captions === 'burn' && subtitles ? `subtitles=filename=${inFilter(captionsFile)}:force_style='FontName=Sans,FontSize=${captionSize},PrimaryColour=&H00FFFFFF,BackColour=&H99000000,BorderStyle=3,Outline=5,Shadow=0,MarginV=22'` : '']
     .filter(Boolean)
     .join(',');
   const graph = [`[0:v]${video || 'null'}[v]`];
@@ -102,22 +106,54 @@ export function assemble({ pictures, length, out, lines = [], music, captions, l
     sound = '[heard]';
   }
 
-  const args = ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', ...(sound ? ['-map', sound, '-c:a', 'aac', '-b:a', '192k'] : []), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-t', length.toFixed(3), out];
-  const ffmpeg = spawn('ffmpeg', args, { stdio: [pictures.pipe ? 'pipe' : 'ignore', 'inherit', 'inherit'] });
+  const args = ['-y', '-loglevel', 'error', ...inputs, '-filter_complex', graph.join(';'), '-map', '[v]', ...(sound ? ['-map', sound, '-c:a', 'aac', '-b:a', '192k'] : []), '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-t', length.toFixed(3), movie];
+  const clean = () => {
+    rmSync(movie, { force: true });
+    if (subtitles) rmSync(captionsFile, { force: true });
+  };
+  let ffmpeg;
+  try {
+    if (subtitles) writeFileSync(captionsFile, srt(lines));
+    ffmpeg = spawn('ffmpeg', args, { stdio: [pictures.pipe ? 'pipe' : 'ignore', 'inherit', 'inherit'] });
+  } catch (error) {
+    clean();
+    throw error;
+  }
+  let stopped = false;
   const done = new Promise((ok, fail) => {
     ffmpeg.once('error', fail);
-    ffmpeg.once('exit', (code) => (code === 0 ? ok({ out, subtitles }) : fail(new Error(`ffmpeg stopped with ${code}`))));
+    ffmpeg.stdin?.on('error', fail);
+    ffmpeg.once('close', (code) => {
+      if (stopped || code !== 0) return fail(new Error(`ffmpeg stopped with ${code}`));
+      ok();
+    });
+  });
+  // Encoding can fail before the caller finishes supplying pictures.
+  done.catch(() => ffmpeg.kill());
+  ffmpeg.once('close', (code) => {
+    if (stopped || code !== 0) clean();
   });
   return {
     /** one more picture, when pictures are piped */
     async write(jpeg) {
-      if (!ffmpeg.stdin.write(jpeg)) await new Promise((go) => ffmpeg.stdin.once('drain', go));
+      await new Promise((ok, fail) => ffmpeg.stdin.write(jpeg, (error) => error ? fail(error) : ok()));
     },
     /** every picture is in: wait for the file */
-    end() {
+    async end() {
       ffmpeg.stdin?.end();
-      return done;
+      await done;
+      try {
+        // the film first: if it cannot be put in place, the last words stay with the last film
+        renameSync(movie, out);
+        if (subtitles) renameSync(captionsFile, subtitles);
+      } finally {
+        clean();
+      }
+      return { out, subtitles };
     },
-    stop: () => ffmpeg.kill(),
+    stop() {
+      stopped = true;
+      ffmpeg.kill();
+    },
   };
 }

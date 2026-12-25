@@ -42,7 +42,7 @@ const target = (text) => {
 };
 const bridge = process.env.GUIDE_BRIDGE ?? process.env.GUIDE_SESSION ?? 'http://127.0.0.1:5191';
 const key = readFileSync(process.env.GUIDE_KEY_FILE ?? join(homedir(), '.cache/wag/bridge.token'), 'utf8').trim();
-const post = (route, body) => fetch(`${bridge}/live/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Wag-Key': key }, body: JSON.stringify(body) }).then((r) => (r.ok ? r.json() : { ok: false, why: `bridge answered ${r.status}` }));
+const post = (route, body, signal) => fetch(`${bridge}/live/${route}`, { signal, method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Wag-Key': key }, body: JSON.stringify(body) }).then((r) => (r.ok ? r.json() : { ok: false, why: `bridge answered ${r.status}` }));
 
 const bodies = {
   where: () => ({}),
@@ -82,9 +82,28 @@ if (cmd === 'record') {
   // ring it, say what the click does, and wait for the viewer: for a page state, or for a file they download
   const until = { url: flags.url, see: flags.see ? target(flags.see) : undefined, file: flags.file ? { like: flags.file, as: flags.as ?? 'download' } : undefined };
   const live = { turn: { point: target(words[0]), says: flags.says ?? '', until } };
-  const end = Date.now() + Number(flags.wait ?? 180) * 1000;
-  answer = await post('turn', { live });
-  while (answer.ok && !answer.reached && Date.now() < end) answer = await post('turn', { live, again: true });
+  const seconds = Number(flags.wait ?? 180);
+  const end = Date.now() + Math.ceil(seconds * 1000);
+  if (!Number.isFinite(end) || seconds < 0) {
+    answer = { ok: false, why: '--wait needs a non-negative number of seconds' };
+  } else {
+    const timeout = { ok: false, reached: false, why: `Timed out after ${seconds} seconds waiting for your turn.` };
+    answer = timeout;
+    for (let again = false; Date.now() < end; again = true) {
+      const remaining = Math.max(1, end - Date.now());
+      const signal = AbortSignal.timeout(Math.min(remaining, 2147483647));
+      try {
+        const got = await post('turn', { live, again, waitMs: Math.min(remaining, 20000) }, signal);
+        if (!got.ok || got.reached) {
+          answer = got;
+          break;
+        }
+      } catch (error) {
+        if (!signal.aborted) answer = { ok: false, why: error.message };
+        break;
+      }
+    }
+  }
 } else if (bodies[cmd]) answer = await post('cmd', { cmd, ...bodies[cmd]() });
 else {
   console.error(`Unknown command "${cmd ?? ''}". Commands: ${Object.keys(bodies).join(', ')}, turn, say, heard, open, walk, record`);

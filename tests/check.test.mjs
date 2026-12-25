@@ -11,8 +11,41 @@ const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to on
 const run = (script, args, decks, cwd) =>
   new Promise((done) => {
     const env = { ...process.env, WAG_DECKS: decks, ...(process.env.WAG_TEST_BROWSER ? { WAG_BROWSER: process.env.WAG_TEST_BROWSER } : {}) };
-    execFile(process.execPath, [join(repo, 'scripts', script), ...args], { env, cwd }, (error, stdout, stderr) => done({ code: error?.code ?? 0, out: stdout + stderr }));
+    execFile(process.execPath, [join(repo, 'scripts', script), ...args], { env, cwd, timeout: 90000 }, (error, stdout, stderr) => done({ code: error?.killed ? 124 : error?.code ?? 0, out: error?.killed ? 'Timed out after 90 seconds' : stdout + stderr }));
   });
+
+test('a failed check leaves the existing output directory intact', async (t) => {
+  const dir = scratch('check-existing');
+  t.after(tidy);
+  mkdirSync(join(dir, 'work'));
+  writeFileSync(join(dir, 'work/notes'), 'keep');
+  writeFileSync(join(dir, '01.jpg'), 'original');
+  writeFileSync(join(dir, 'broken.ts'), 'throw new Error("unavailable")');
+  const checked = await run('check.mjs', ['broken', '--out', dir], dir, dir);
+  assert.equal(checked.code, 1, checked.out);
+  assert.equal(readFileSync(join(dir, 'work/notes'), 'utf8'), 'keep');
+  assert.equal(readFileSync(join(dir, '01.jpg'), 'utf8'), 'original');
+});
+
+test('a new report replaces its pictures and removes only its own stale slides', { skip }, async (t) => {
+  const dir = scratch('check-replace');
+  t.after(tidy);
+  const out = join(dir, 'report');
+  mkdirSync(out);
+  writeFileSync(join(dir, 'short.ts'), `import { deck, slide } from 'wag';
+export default deck({}, [slide({}, [])]);`);
+  for (const file of ['01.jpg', '02.jpg', '03.jpg', 'sheet.jpg']) writeFileSync(join(out, file), 'original');
+  writeFileSync(join(out, 'report.json'), JSON.stringify({
+    deck: 'short', sheet: join(out, 'sheet.jpg'),
+    slides: ['01.jpg', '02.jpg'].map((file) => ({ picture: join(out, file) })),
+  }));
+  const checked = await run('check.mjs', ['short', '--out', out], dir, dir);
+  assert.equal(checked.code, 0, checked.out);
+  assert.equal(JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).slides.length, 1);
+  assert.ok(readFileSync(join(out, '01.jpg')).length > 100);
+  assert.equal(existsSync(join(out, '02.jpg')), false);
+  assert.equal(readFileSync(join(out, '03.jpg'), 'utf8'), 'original');
+});
 
 describe('starters and the check', { skip }, () => {
   after(tidy);
@@ -112,4 +145,41 @@ export default deck({video:{hold:1,tail:0}}, [
     assert.equal(checked.out.match(/CTA has/g)?.length, 1, checked.out);
     assert.match(checked.out, /0.60s fully visible/);
   } finally { await tidy(); }
+});
+
+test('check reports broken media on the slide that uses it', { skip, timeout: 60000 }, async (t) => {
+  t.after(tidy);
+  const dir = scratch('check-media');
+  mkdirSync(join(dir, 'public'));
+  writeFileSync(join(dir, 'public/bad.mp4'), 'no video');
+  writeFileSync(join(dir, 'media.ts'), `import { deck, slide, image, video } from 'wag';
+const frame = { x: 0, y: 0, w: 100, h: 100 };
+export default deck({}, [
+  slide({ hidden: true }, [image('/hidden.png', frame)]),
+  slide({ title: 'Photo' }, [image('/missing.png', frame)]),
+  slide({ title: 'Film' }, [video('/bad.mp4', frame)]),
+]);`);
+  const out = join(dir, 'report');
+  const checked = await run('check.mjs', ['media', '--strict', '--out', out], dir, dir);
+  assert.equal(checked.code, 1, checked.out);
+  const { found } = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
+  const problems = found.filter((item) => item.level === 'problem');
+  assert.equal(problems.length, 2, checked.out);
+  assert.ok(problems.some((p) => p.slide === 1 && p.what.includes('/missing.png')));
+  assert.ok(problems.some((p) => p.slide === 2 && p.what.includes('/bad.mp4')));
+});
+
+test('contrast uses a painted panel even when it ignores the pointer', { skip }, async (t) => {
+  t.after(tidy);
+  const dir = scratch('check-panels');
+  writeFileSync(join(dir, 'panels.ts'), `import { box, deck, slide, text } from 'wag';
+export default deck({ bg: '#000000' }, [slide({}, [
+  box({ x: 50, y: 50, w: 600, h: 240, fill: '#ffffff' }),
+  text('Lost on white', { x: 80, y: 80, w: 420, h: 64, fontSize: 32, color: '#ffffff' }),
+  text('Clear on white', { x: 80, y: 180, w: 420, h: 64, fontSize: 32, color: '#000000' }),
+])]);`);
+  const result = await run('check.mjs', ['panels', '--strict', '--out', join(dir, 'report')], dir, dir);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /"Lost on white" is hard to read/);
+  assert.doesNotMatch(result.out, /"Clear on white" is hard to read/);
 });

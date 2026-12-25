@@ -29,7 +29,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { assemble } from './media/assemble.mjs';
+import { assemble, srt } from './media/assemble.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
@@ -50,8 +50,9 @@ const floorAt = option('bar');
 const rehearseName = option('rehearse');
 const filmName = option('film');
 // one session to a port: a second start must not take the first one's key file or start a second bridge
+const server = http.createServer();
 await new Promise((free, taken) => {
-  const probe = http.createServer().once('error', taken).once('listening', () => probe.close(free)).listen(port, '127.0.0.1');
+  server.once('error', taken).listen(port, '127.0.0.1', free);
 }).catch(() => {
   console.error(`Port ${port} is in use: a session is already running there. End that one first, or start this one with another --port.`);
   process.exit(1);
@@ -66,6 +67,17 @@ const key = () => token;
 
 let bridge = null;
 let bridgeReady = false;
+let stopping = false;
+const batch = Boolean(rehearseName || filmName);
+if (batch && !bridgeCommand) {
+  console.error('A rehearsal or film needs a bridge.');
+  process.exit(1);
+}
+const startup = batch && setTimeout(() => {
+  console.error('The bridge timed out before it was ready (30 seconds).');
+  bridge?.kill();
+  stop(1);
+}, 30000);
 const asked = new Map();
 let askId = 0;
 if (bridgeCommand) {
@@ -77,7 +89,8 @@ if (bridgeCommand) {
     } catch {
       return;
     }
-    if (said.ready) {
+    if (said.ready && !bridgeReady && !stopping) {
+      clearTimeout(startup);
       bridgeReady = true;
       if (rehearseName) void rehearse(rehearseName);
       else if (filmName) void film(filmName);
@@ -89,12 +102,19 @@ if (bridgeCommand) {
     asked.get(said.id)?.(said.answer);
     asked.delete(said.id);
   });
-  bridge.on('exit', (code) => {
+  const stopped = (reason) => {
+    if (!bridge) return;
     bridgeReady = false;
     bridge = null;
     for (const done of asked.values()) done({ ok: false, why: 'the bridge stopped' });
-    console.log(`The bridge stopped (${code}).`);
-  });
+    asked.clear();
+    console.log(`The bridge stopped (${reason}).`);
+    if (batch && !stopping) stop(1);
+  };
+  bridge.on('error', error => stopped(error.message));
+  // a bridge that is gone cannot be written to: its exit says so, and the session stays up
+  bridge.stdin.on('error', () => {});
+  bridge.on('exit', (code, signal) => stopped(code ?? signal));
 }
 const toBridge = (route, body) =>
   new Promise((done) => {
@@ -217,23 +237,22 @@ function startRecording() {
   if (recording) return { ok: true, already: true };
   const folder = join(dir, `recording-${String(Date.now()).slice(-8)}`);
   mkdirSync(join(folder, 'frames'), { recursive: true });
-  recording = { folder, began: Date.now(), frames: [], from: count, busy: false };
-  recording.timer = setInterval(async () => {
-    if (recording.busy) return;
-    recording.busy = true;
+  const current = recording = { folder, began: Date.now(), frames: [], from: count, busy: null };
+  const picture = async () => {
     const shot = await toBridge('cmd', { cmd: 'frame' });
-    if (recording && shot?.ok) {
-      const file = `frames/${String(recording.frames.length + 1).padStart(5, '0')}.jpg`;
-      writeFileSync(join(recording.folder, file), Buffer.from(shot.jpeg, 'base64'));
-      recording.frames.push({ file, t: (Date.now() - recording.began) / 1000 });
+    // one that comes after the end is only of use when there is no other
+    const late = recording !== current;
+    if (shot?.ok && (!late || !current.frames.length)) {
+      const file = `frames/${String(current.frames.length + 1).padStart(5, '0')}.jpg`;
+      writeFileSync(join(folder, file), Buffer.from(shot.jpeg, 'base64'));
+      current.frames.push({ file, t: late ? 0 : (Date.now() - current.began) / 1000 });
     }
-    if (recording) recording.busy = false;
-  }, 400);
+    current.busy = null;
+  };
+  current.timer = setInterval(() => (current.busy ??= picture()), 400);
   add({ who: 'note', text: 'Recording started.' });
   return { ok: true, folder };
 }
-
-const clock = (t) => `${String(Math.floor(t / 3600)).padStart(2, '0')}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')},${String(Math.round((t % 1) * 1000)).padStart(3, '0')}`;
 
 async function stopRecording({ gif = false, width = 960 } = {}) {
   if (!recording) return { ok: false, why: 'nothing is being recorded' };
@@ -241,16 +260,21 @@ async function stopRecording({ gif = false, width = 960 } = {}) {
   clearInterval(done.timer);
   recording = null;
   const length = (Date.now() - done.began) / 1000;
+  // a slow page may still be at its first picture
+  if (!done.frames.length && done.busy) await Promise.race([done.busy, sleep(20000)]);
   if (!done.frames.length) return { ok: false, why: 'no pictures of the page were taken' };
   const offset = (done.began - began) / 1000;
   const said = lines.filter((l) => l.n > done.from && l.who !== 'note').map((l) => ({ ...l, t: Math.max(0, l.t - offset) }));
   // each picture is held until the next one
   const list = done.frames.map((f, i) => `file '${f.file}'\nduration ${(((done.frames[i + 1]?.t ?? length) - f.t) || 0.4).toFixed(3)}`).join('\n');
   writeFileSync(join(done.folder, 'frames.txt'), `${list}\nfile '${done.frames.at(-1).file}'\n`);
-  const spoken = said.filter((l) => l.audio);
+  const narration = said.filter((line) => line.who === 'guide').map((line) => ({
+    at: line.t, seconds: line.seconds ?? reading(line.text), text: line.text,
+    file: line.audio ? join(dir, 'audio', line.audio) : undefined,
+  }));
   const video = join(done.folder, 'session.mp4');
-  await assemble({ pictures: { list: join(done.folder, 'frames.txt') }, length, out: video, lines: spoken.map((l) => ({ at: l.t, seconds: l.seconds ?? 3, text: l.text, file: join(dir, 'audio', l.audio) })), label, width: 1600 }).end();
-  writeFileSync(join(done.folder, 'session.srt'), spoken.map((l, i) => `${i + 1}\n${clock(l.t)} --> ${clock(l.t + (l.seconds ?? 3))}\n${l.text}\n`).join('\n'));
+  await assemble({ pictures: { list: join(done.folder, 'frames.txt') }, length, out: video, lines: narration, label, width: 1600 }).end();
+  writeFileSync(join(done.folder, 'session.srt'), srt(narration));
   // the written walkthrough: what was asked, what was said, and the page as it looked when each line ended
   const out = [`# Walkthrough of a live session, ${new Date(done.began).toLocaleString('en-US')}`, '', ...(label ? [`**${label}.** Not for sharing.`, ''] : [])];
   mkdirSync(join(done.folder, 'pictures'), { recursive: true });
@@ -351,10 +375,14 @@ const reading = (text) => Math.max(3, Math.round(text.split(/\s+/).length / 2.6)
 async function deckLine(line) {
   const file = line.audio && join(walk.dir, 'audio', line.audio);
   if (sound && file && existsSync(file)) {
-    const got = await toBridge('cmd', { cmd: 'speak', audio: readFileSync(file).toString('base64') });
+    const clip = readFileSync(file);
+    const got = await toBridge('cmd', { cmd: 'speak', audio: clip.toString('base64') });
     if (got?.played) {
-      add({ who: 'guide', text: line.text, seconds: line.seconds, onPage: true });
-      return line.seconds ?? got.seconds ?? reading(line.text);
+      const seconds = line.seconds ?? got.seconds ?? reading(line.text);
+      const audio = recording ? `${nextLineId()}.mp3` : undefined;
+      if (audio) writeFileSync(join(dir, 'audio', audio), clip);
+      add({ who: 'guide', text: line.text, audio, seconds, onPage: true });
+      return seconds;
     }
   }
   if (!sound) {
@@ -375,7 +403,7 @@ function checkLine(total, bad) {
 function findWalk(name) {
   if (!deckDir) return null;
   const direct = join(deckDir, name, 'walk.json');
-  if (existsSync(direct)) return direct;
+  if (existsSync(direct) && JSON.parse(readFileSync(direct, 'utf8')).deck === name) return direct;
   // a deck may keep its files under another folder name
   for (const folder of readdirSync(deckDir, { withFileTypes: true })) {
     const file = join(deckDir, folder.name, 'walk.json');
@@ -420,12 +448,14 @@ async function startWalk(name) {
   const file = name && findWalk(name);
   if (!file) return { ok: false, why: `No walk for "${name}". Run "npm run make ${name}", build, and start the session with --deck.` };
   const made = JSON.parse(readFileSync(file, 'utf8'));
-  walk = { ...made, dir: dirname(file), at: 0, run: 0, auto: false, done: false, shown: -1, report: '', timer: null };
+  if (walk) clearTimeout(walk.timer);
+  const current = walk = { ...made, dir: dirname(file), at: 0, run: 0, auto: false, done: false, shown: -1, report: '', timer: null };
   settle();
   // the bar needs a tab the guide may act in: the first address the steps go to, in a tab of its own if need be
   const first = walk.steps.flatMap((step) => step.live?.show ?? []).find((action) => 'go' in action)?.go;
   if (first) {
     const there = await toBridge('cmd', { cmd: 'goto', to: first, app: walk.app });
+    if (walk !== current || current.run !== 0) return { ok: false, why: 'The walk changed.' };
     if (!there?.ok) return { ok: false, why: there?.why ?? 'the page did not open' };
   }
   add({ who: 'note', text: `Walk: ${walk.title}, ${walk.steps.length} steps. F8 or Next goes on, F2 asks.` });
@@ -471,8 +501,9 @@ function stepAt(to) {
  */
 async function jump(at) {
   if (!walk || !Number.isInteger(at) || at < 0 || at >= walk.steps.length) return { ok: false, why: 'There is no such step.' };
-  const run = ++walk.run;
-  const mine = () => walk && walk.run === run;
+  const current = walk;
+  const run = ++current.run;
+  const mine = () => walk === current && current.run === run;
   clearTimeout(walk.timer);
   // the page is as the steps left it only if they were played in order and no answer has moved it since
   const inOrder = walk.done && !paused && !question && !(moved.clicked || moved.went);
@@ -484,11 +515,14 @@ async function jump(at) {
   let from = at;
   // a step that is words only needs nothing from the page
   if (walk.steps[at].live) while (from > 0 && !opens(walk.steps[from])) from--;
-  if (inOrder && was >= from && was < at) from = was + 1;
+  const reuse = inOrder && was >= from && was < at;
+  if (reuse) from = was + 1;
   void (async () => {
     await toBridge('cmd', { cmd: 'hush' });
+    if (!mine()) return;
     await draw({ head: `${walk.title} \u00b7 going to step ${at + 1}`, caption: 'Getting the page ready for that step.', asked: '', mark: 'One moment', busy: true, next: '', back: false });
-    for (let i = 0, now = await toBridge('cmd', { cmd: 'where' }); i < 3 && mine() && now?.ok && now.dialog; i++) {
+    // When reusing a completed step, its open dialog is part of the prepared page.
+    for (let i = 0, now = !reuse && await toBridge('cmd', { cmd: 'where' }); i < 3 && mine() && now?.ok && now.dialog; i++) {
       await toBridge('cmd', { cmd: 'close' });
       now = await toBridge('cmd', { cmd: 'where' });
     }
@@ -529,15 +563,18 @@ async function thenGo(result) {
  * what it already did on the page is not done twice.
  */
 async function arrive(at, { again = false } = {}) {
-  const run = ++walk.run;
-  const mine = () => walk && walk.run === run && !paused;
+  const current = walk;
+  const run = ++current.run;
+  const mine = () => walk === current && current.run === run && !paused;
   clearTimeout(walk.timer);
   Object.assign(walk, { at, done: false, report: '' });
   const step = walk.steps[at];
   const text = stepText(step);
   const last = at === walk.steps.length - 1;
   await toBridge('cmd', { cmd: 'hush' });
+  if (!mine()) return;
   await draw({ head: stepHead(), caption: text, asked: '', mark: '', back: at > 0, next: last ? '' : 'Next (F8)', auto: walk.auto, busy: false, menu: menu() });
+  if (!mine()) return;
   add({ who: 'note', text: `Step ${at + 1} of ${walk.steps.length}: ${step.title}` });
   // the page moves while the line is said
   // noted when it lands, even if a question has cut the step short by then; said again, the step waits for that same move
@@ -545,7 +582,7 @@ async function arrive(at, { again = false } = {}) {
   if (!moving && step.live?.show && !(again && walk.shown === at)) {
     moving = toBridge('show', { live: { show: step.live.show }, app: walk.app });
     walk.moving = { at, done: moving };
-    void moving.then((did) => did?.ok && walk && walk.at === at && (walk.shown = at));
+    void moving.then((did) => did?.ok && walk === current && current.at === at && current.moving?.done === moving && (current.shown = at));
   }
   for (const line of step.lines) {
     if (!mine()) return;
@@ -562,12 +599,14 @@ async function arrive(at, { again = false } = {}) {
   }
   if (step.live?.turn && !(shown && !shown.ok)) {
     await draw({ caption: `${text}\n\nYour click: ${step.live.turn.says}`, mark: 'Waiting for your click' });
+    if (!mine()) return;
     let got = await toBridge('turn', { live: { turn: step.live.turn }, app: walk.app });
     while (mine() && got?.ok && !got.reached) got = await toBridge('turn', { live: { turn: step.live.turn }, app: walk.app, again: true });
     if (!mine()) return;
     if (!got?.ok) under = `The guide could not wait for that click: ${got?.why ?? 'no answer'}`;
     await draw({ caption: under ? `${text}\n\n${under}` : text, mark: '' });
   }
+  if (!mine()) return;
   if (step.live?.check && !(shown && !shown.ok)) {
     const read = await toBridge('check', { live: { check: step.live.check } });
     if (!mine()) return;
@@ -583,6 +622,7 @@ async function arrive(at, { again = false } = {}) {
           : `Check: ${bad.map((r) => `${r.label}: ${r.got}${r.want ? ` does not match ${r.want}` : ''}`).join('; ')}.`;
     if (walk.report) {
       await draw({ caption: `${text}\n\n${walk.report}` });
+      if (!mine()) return;
       if (bad.length) keep('Check on this step', walk.report);
       const seconds = (await sayLine(checkLine(results.length, bad.length), { caption: false })).seconds ?? 2;
       for (const end = Date.now() + seconds * 1000; Date.now() < end && mine(); ) await sleep(150);
@@ -591,7 +631,16 @@ async function arrive(at, { again = false } = {}) {
   }
   walk.done = true;
   if (last) return void (await draw({ mark: 'End of the walkthrough' }));
-  if (walk.auto) walk.timer = setTimeout(() => mine() && void arrive(at + 1), 2500);
+  scheduleAuto(current, run);
+}
+
+function scheduleAuto(current, run) {
+  if (walk !== current || current.run !== run) return;
+  clearTimeout(current.timer);
+  if (!current.auto || !current.done || paused || current.at >= current.steps.length - 1) return;
+  current.timer = setTimeout(() => {
+    if (walk === current && current.run === run && current.auto && !paused) void arrive(current.at + 1);
+  }, 2500);
 }
 
 /** Stop for a question: the voice, the timer and whatever the step was in the middle of. */
@@ -645,10 +694,11 @@ async function resume() {
   const step = walk.steps[walk.at];
   // a step that was cut short is said again from its top, without doing twice what it already did on the page
   if (!walk.done) return void arrive(walk.at, { again: true });
+  const current = walk;
+  const run = current.run;
   const last = walk.at === walk.steps.length - 1;
   await draw({ head: stepHead(), caption: walk.report ? `${stepText(step)}\n\n${walk.report}` : stepText(step), asked: '', mark: last ? 'End of the walkthrough' : '', busy: false, next: last ? '' : 'Next (F8)' });
-  const run = walk.run;
-  if (walk.auto && !last) walk.timer = setTimeout(() => walk && walk.run === run && !paused && void arrive(walk.at + 1), 2500);
+  scheduleAuto(current, run);
 }
 
 /** Next, or F8: Continue after a question, otherwise the next step. */
@@ -707,10 +757,8 @@ async function onPage(event) {
   }
   if (event.kind === 'auto' && walk) {
     walk.auto = !walk.auto;
+    scheduleAuto(walk, walk.run);
     await draw({ auto: walk.auto });
-    const run = walk.run;
-    if (walk.auto && walk.done && !paused && walk.at < walk.steps.length - 1) walk.timer = setTimeout(() => walk && walk.run === run && !paused && void arrive(walk.at + 1), 2500);
-    if (!walk.auto) clearTimeout(walk.timer);
   }
 }
 
@@ -842,6 +890,38 @@ async function answer(text, where) {
 // state is "works", "words only", "your click", "failed", "stopped" (the guide would not do it) or
 // "check differs", and reason is null for the first two.
 
+// Filming and rehearsal never perform a viewer's click. Only read a dependent check
+// when the page has already reached the requested state.
+async function previewTurn(turn, app) {
+  const seen = await toBridge('turn', { live: { turn }, app, peek: true });
+  if (!seen?.ok) return { state: 'failed', why: seen?.why ?? 'no answer about your click' };
+  if (seen.reached) return { state: 'works' };
+  const there = turn.point ? await toBridge('cmd', { cmd: 'highlight', target: turn.point }) : { ok: true };
+  if (!there?.ok) return { state: 'failed', why: `the button for your click is not there: ${there?.why ?? 'no answer'}` };
+  return { state: 'your click' };
+}
+
+async function readChecks(check) {
+  const read = await toBridge('check', { live: { check } });
+  if (!read?.ok || !Array.isArray(read.results) || (check.length && !read.results.length)) {
+    return { state: 'failed', results: [], why: `the check got no answer: ${read?.why ?? 'no results'}` };
+  }
+  const bad = read.results.filter((r) => !r.skipped && !r.ok);
+  return { state: bad.length ? 'check differs' : 'works', results: read.results, bad };
+}
+
+// A practice page on this machine can hand over its workbook with nobody watching, so the checks on
+// it can be read. Only the download the step declares is done, through the bridge's guarded action.
+// On any other page, and in a live walk, it stays the viewer's own click.
+async function practiceDownload(live) {
+  const file = live?.turn?.until?.file;
+  const action = live?.demo?.[0];
+  if (!file || live.show || live.demo.length !== 1 || !action?.download || action.as !== file.as) return false;
+  const now = await toBridge('cmd', { cmd: 'where' });
+  return Boolean(now?.ok) && ['127.0.0.1', 'localhost'].includes(new URL(now.address).hostname);
+}
+const takeDownload = (live, app) => toBridge('demo', { app, live: { demo: live.demo } });
+
 async function rehearse(name) {
   const file = name && findWalk(name);
   if (!file) {
@@ -858,8 +938,9 @@ async function rehearse(name) {
     rows.push(row);
     const live = step.live ?? {};
     if (live.show?.some((action) => 'go' in action)) broken = 0;
-    if (live.show) {
-      const did = await toBridge('show', { live: { show: live.show }, app: made.app, quick: true });
+    const download = await practiceDownload(live);
+    if (download || live.show) {
+      const did = await (download ? takeDownload(live, made.app) : toBridge('show', { live: { show: live.show }, app: made.app, quick: true }));
       row.did = did?.done ?? [];
       if (!did?.ok) {
         row.result = did?.refused ? 'stopped' : 'failed';
@@ -868,32 +949,24 @@ async function rehearse(name) {
         if (now?.ok) row.notes.push(`the page was on ${now.address}${now.dialog ? `, with the dialog "${now.dialog}" open` : ''}`);
       }
     }
-    let clicked = true;
-    if (row.result === 'works' && live.turn) {
-      // the viewer's own click: only looked for. A page that is already where the click leads needs no click.
-      clicked = Boolean((await toBridge('turn', { live: { turn: live.turn }, app: made.app, peek: true }))?.reached);
-      if (!clicked) {
-        const there = live.turn.point ? await toBridge('cmd', { cmd: 'highlight', target: live.turn.point }) : { ok: true };
+    if (row.result === 'works' && live.turn && !download) {
+      const turn = await previewTurn(live.turn, made.app);
+      row.result = turn.state;
+      if (turn.state !== 'works') {
         await toBridge('cmd', { cmd: 'clear' });
-        row.result = there?.ok ? 'your click' : 'failed';
-        row.notes.push(there?.ok ? `not pressed in a rehearsal: ${live.turn.says}` : `the button for your click is not there: ${there?.why ?? 'no answer'}`);
+        row.notes.push(turn.why ?? `not pressed in a rehearsal: ${live.turn.says}`);
       }
     }
     if (live.check && row.result === 'your click') row.notes.push('its check comes after your click, so it was not read');
-    if (live.check && row.result === 'works' && clicked) {
-      const read = await toBridge('check', { live: { check: live.check } });
-      row.checks = (read?.results ?? []).map((r) => ({ label: r.label, state: r.skipped ? 'left out' : r.ok ? 'matches' : 'differs', got: r.got, want: r.want }));
-      for (const r of read?.results ?? []) {
+    if (live.check && row.result === 'works') {
+      const read = await readChecks(live.check);
+      row.result = read.state;
+      if (read.why) row.notes.push(read.why);
+      row.checks = read.results.map((r) => ({ label: r.label, state: r.skipped ? 'left out' : r.ok ? 'matches' : 'differs', got: r.got, want: r.want }));
+      for (const r of read.results) {
         if (r.skipped) row.notes.push(`${r.label}: left out, that part is not on this page`);
         else if (r.ok) row.notes.push(`${r.label}: ${r.got}${r.want ? ` matches ${r.want}` : ''}`);
-        else {
-          row.result = 'check differs';
-          row.notes.push(`${r.label}: ${r.got}${r.want ? ` does not match ${r.want}` : ''}`);
-        }
-      }
-      if (!read?.ok) {
-        row.result = 'failed';
-        row.notes.push(`the check got no answer: ${read?.why ?? 'unknown'}`);
+        else row.notes.push(`${r.label}: ${r.got}${r.want ? ` does not match ${r.want}` : ''}`);
       }
     }
     row.seconds = Math.round((Date.now() - began) / 100) / 10;
@@ -965,7 +1038,8 @@ async function film(name) {
     walk.at = at;
     const text = stepText(step);
     await show({ head: stepHead(), caption: text, asked: '', mark: '', back: false, next: '', auto: undefined, busy: false, menu: undefined });
-    const moving = step.live?.show ? toBridge('show', { live: { show: step.live.show }, app: walk.app }) : null;
+    const download = await practiceDownload(step.live);
+    const moving = download ? takeDownload(step.live, walk.app) : (step.live?.show ? toBridge('show', { live: { show: step.live.show }, app: walk.app }) : null);
     for (const line of step.lines) {
       const audio = line.audio && join(walk.dir, 'audio', line.audio);
       const heard = Boolean(audio && existsSync(audio));
@@ -980,16 +1054,19 @@ async function film(name) {
       await hold(2);
       continue;
     }
-    if (step.live?.turn) {
-      if (step.live.turn.point) await toBridge('cmd', { cmd: 'highlight', target: step.live.turn.point });
-      await show({ caption: `${text}\n\nYour click: ${step.live.turn.says}`, mark: 'Your click' });
+    const turn = step.live?.turn && !download && await previewTurn(step.live.turn, walk.app);
+    if (turn && turn.state !== 'works') {
+      if (turn.why) failed.push(`${at + 1}. ${step.title}: ${turn.why}`);
+      await show({ caption: `${text}\n\n${turn.why ?? `Your click: ${step.live.turn.says}`}`, mark: turn.why ? 'Failed' : 'Your click' });
       await hold(3);
       await toBridge('cmd', { cmd: 'clear' });
       await show({ mark: '' });
-    }
-    if (step.live?.check) {
-      const results = ((await toBridge('check', { live: { check: step.live.check } }))?.results ?? []).filter((r) => !r.skipped);
-      const bad = results.filter((r) => !r.ok);
+    } else if (step.live?.check) {
+      const read = await readChecks(step.live.check);
+      const results = read.results.filter((r) => !r.skipped);
+      const bad = read.bad ?? [];
+      if (read.state !== 'works') failed.push(`${at + 1}. ${step.title}: ${read.why ?? `check differs: ${bad.map((r) => r.label).join(', ')}`}`);
+      if (read.why) await show({ caption: `${text}\n\nCheck: ${read.why}` });
       if (results.length) {
         const line = checkLine(results.length, bad.length);
         const id = nextLineId();
@@ -1031,7 +1108,7 @@ async function film(name) {
   stop(failed.length ? 1 : 0);
 }
 
-const server = http.createServer(async (req, res) => {
+server.on('request', async (req, res) => {
   const url = new URL(req.url, 'http://x');
   // the key arrives in the address once; after that the browser carries it in a cookie, so a deck's
   // own files and audio are as closed to other programs as the bridge is
@@ -1131,9 +1208,9 @@ const server = http.createServer(async (req, res) => {
     listeners.add(send);
     return req.on('close', () => listeners.delete(send));
   }
-  const audio = /^\/audio\/(line-\d+\.wav)$/.exec(url.pathname)?.[1];
+  const audio = /^\/audio\/(line-\d+\.(?:wav|mp3))$/.exec(url.pathname)?.[1];
   if (audio && existsSync(join(dir, 'audio', audio))) {
-    res.writeHead(200, { 'Content-Type': 'audio/wav' });
+    res.writeHead(200, { 'Content-Type': audio.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav' });
     return createReadStream(join(dir, 'audio', audio)).pipe(res);
   }
   if (url.pathname === '/mirror') {
@@ -1148,8 +1225,11 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(404);
   res.end();
 });
-server.listen(port, '127.0.0.1', () => console.log(`Session console: http://127.0.0.1:${port}/?key=${token}\nTranscript: ${join(dir, 'transcript.jsonl')}   Key file: ${keyFile}`));
+console.log(`Session console: http://127.0.0.1:${port}/?key=${token}\nTranscript: ${join(dir, 'transcript.jsonl')}   Key file: ${keyFile}`);
 function stop(code = 0) {
+  if (stopping) return;
+  stopping = true;
+  clearTimeout(startup);
   voice?.kill();
   // closing its input is how the bridge is told to stop and tidy the page
   bridge?.stdin.end();

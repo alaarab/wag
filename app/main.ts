@@ -1,5 +1,5 @@
 // Dev app: plays decks/<name>.ts at /?deck=<name>, and lists every deck at /.
-import { FONTS, fresh, mount, type Deck, type Mood, type Theme } from 'wag';
+import { FONTS, MOODS, fresh, mount, type Deck, type Mood, type Theme } from 'wag';
 
 import outside from 'virtual:wag-decks';
 
@@ -82,7 +82,6 @@ function list(note?: string) {
 // ---------- looks: fresh() from many words, side by side ----------
 
 const WORDS = ['amber', 'harbour', 'velvet', 'signal', 'orchard', 'neon', 'quiet', 'summit', 'paper', 'comet', 'tide', 'ember', 'atlas', 'linen', 'static', 'meadow', 'cobalt', 'fable', 'cinder', 'lagoon', 'prism', 'saffron', 'drift', 'granite'];
-const MOODS: (Mood | '')[] = ['', 'calm', 'bold', 'playful', 'serious', 'warm', 'cool'];
 
 /** A look as a card: its ground, a headline in its type with a marked word, text, a label, its gradient and colours. */
 function specimen(seed: string, look: Theme) {
@@ -98,7 +97,7 @@ function specimen(seed: string, look: Theme) {
   const top = document.createElement('div');
   top.style.cssText = `flex:1;position:relative;padding:26px 26px 20px;background:radial-gradient(120% 90% at 0% 0%, ${t.glow[0]}55, transparent 60%), radial-gradient(90% 80% at 100% 10%, ${t.glow[1]}44, transparent 60%), ${t.bg}`;
   top.innerHTML = `
-    <div style="font:500 11px ${t.mono};letter-spacing:.18em;text-transform:uppercase;color:${t.faint}">${seed}</div>
+    <div style="font:500 11px ${t.mono};letter-spacing:.18em;text-transform:uppercase;color:${t.faint}"></div>
     <div style="margin-top:10px;${head};font-size:${t.heading?.caps ? 32 : 38}px;line-height:1.02">Slides that <span style="${mark};text-transform:none;letter-spacing:0">move.</span></div>
     <div style="margin-top:10px;font:16px/1.45 ${t.body};color:${t.dim}">One file, a voice, a video. Made from a single word.</div>
     <div style="display:flex;gap:16px;margin:16px 6px 8px 0;align-items:stretch">
@@ -108,6 +107,7 @@ function specimen(seed: string, look: Theme) {
       </div>
       <div style="width:92px;background:${t.gradient};${box}"></div>
     </div>`;
+  top.firstElementChild!.textContent = seed;
   const bottom = document.createElement('div');
   bottom.style.cssText = `display:flex;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid ${t.line};background:${t.panel}`;
   const swatches = [t.accent, t.ink, t.dim, t.good, t.warn, t.bad].map((c) => `<span style="width:16px;height:16px;border-radius:50%;background:${c};border:1px solid ${t.line}"></span>`).join('');
@@ -120,19 +120,44 @@ function specimen(seed: string, look: Theme) {
     bottom.append(b);
     return b;
   };
-  const copy = button('Copy', () => {
-    void navigator.clipboard?.writeText(`fresh(${JSON.stringify(seed)}${mood ? `, { mood: '${mood}' }` : ''})`);
-    copy.textContent = 'Copied';
+  const fallback = document.createElement('label');
+  fallback.style.cssText = `display:none;padding:12px;color:${t.ink};font:14px ${t.body}`;
+  fallback.textContent = 'Clipboard unavailable. Copy the selected code manually.';
+  const code = document.createElement('textarea');
+  code.readOnly = true;
+  code.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin-top:8px';
+  fallback.append(code);
+  const copyButton = (label: string, value: () => string) => {
+    const b = button(label, async () => {
+      const text = value();
+      fallback.style.display = 'none';
+      b.disabled = true;
+      b.textContent = 'Copying…';
+      try {
+        await navigator.clipboard.writeText(text);
+        b.textContent = 'Copied';
+      } catch {
+        b.textContent = label;
+        code.value = text;
+        fallback.style.display = 'block';
+        code.select();
+      } finally {
+        b.disabled = false;
+      }
+    });
+    return b;
+  };
+  copyButton('Copy', () => `fresh(${JSON.stringify(seed)}${mood ? `, { mood: '${mood}' }` : ''})`);
+  button('Play', () => {
+    const query = new URLSearchParams({ deck: 'looks', look: seed });
+    if (mood) query.set('mood', mood);
+    location.href = `?${query}`;
   });
-  button('Play', () => (location.href = `?deck=looks&look=${encodeURIComponent(seed)}`));
   // a look for good: the theme itself, which no later wag will change
-  const keep = button('Keep', () => {
-    void navigator.clipboard?.writeText(`const t: Theme = ${JSON.stringify(look, null, 2)};`);
-    keep.textContent = 'Copied';
-  });
+  const keep = copyButton('Keep', () => `const t: Theme = ${JSON.stringify(look, null, 2)};`);
   keep.title = 'Copy this look as a plain theme, to keep it as it is';
   card.title = look.name ?? '';
-  card.append(top, bottom);
+  card.append(top, bottom, fallback);
   return card;
 }
 
@@ -149,7 +174,7 @@ function looks() {
   input.style.cssText = `flex:1;min-width:220px;padding:12px 16px;border-radius:12px;border:1px solid #272438;background:#15131f;color:#f6f4ff;font:16px ${FONTS.body}`;
   const select = document.createElement('select');
   select.style.cssText = `padding:12px;border-radius:12px;border:1px solid #272438;background:#15131f;color:#f6f4ff;font:15px ${FONTS.body}`;
-  for (const m of MOODS) select.append(new Option(m ? `Mood: ${m}` : 'Any mood', m));
+  for (const m of ['', ...MOODS]) select.append(new Option(m ? `Mood: ${m}` : 'Any mood', m));
   select.value = mood;
   const shuffle = el('button', `padding:12px 20px;border-radius:12px;border:0;background:#8ab4ff;color:#0b0a12;font:700 15px ${FONTS.body};cursor:pointer`, 'Shuffle');
   bar.append(input, select, shuffle);

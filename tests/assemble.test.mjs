@@ -2,6 +2,7 @@
 // at one loudness and the bed sits under it.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { assemble, loudness, LOUD } from '../scripts/media/assemble.mjs';
@@ -14,6 +15,19 @@ const level = (file, from, to) => Number(/mean_volume: (-?[\d.]+)/.exec(spawnSyn
 describe('the sound of a video', () => {
   after(tidy);
   const dir = scratch('assemble');
+
+  test('an encoding failure leaves the last movie and subtitles together', async () => {
+    const folder = scratch('export');
+    const out = join(folder, 'last.mp4');
+    const subtitles = join(folder, 'last.srt');
+    writeFileSync(out, 'old movie');
+    writeFileSync(subtitles, 'old words');
+    const job = assemble({ pictures: { list: join(folder, 'missing.txt') }, length: 1, out, captions: 'srt', lines: [{ at: 0, seconds: 1, text: 'new words' }] });
+    await assert.rejects(job.end(), /ffmpeg stopped/);
+    assert.equal(readFileSync(out, 'utf8'), 'old movie');
+    assert.equal(readFileSync(subtitles, 'utf8'), 'old words');
+    assert.deepEqual(readdirSync(folder).sort(), ['last.mp4', 'last.srt']);
+  });
   const picture = join(dir, 'red.jpg');
   ffmpeg('-f', 'lavfi', '-i', 'color=c=red:s=320x180', '-frames:v', '1', picture);
   const jpeg = execFileSync('cat', [picture]);

@@ -60,6 +60,11 @@ export function serve(root, host = '127.0.0.1') {
       return res.end();
     }
     // an answer that takes its time, for a page whose part arrives late
+    if (path === '/slow.csv') {
+      res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="sheet.csv"' });
+      res.write('new,');
+      return void setTimeout(() => res.end('complete'), 1200);
+    }
     if (path === '/slow') return void setTimeout(() => res.end('late'), 1700);
     const file = join(root, normalize(path === '/' ? '/index.html' : path));
     if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
@@ -145,12 +150,12 @@ export async function bridge({ cdp, app, args = [] }) {
 }
 
 /** A whole session: the talking half, which starts its own bridge. `guide` is the command a guide types. */
-export async function session({ cdp, app, args = [], bridgeArgs = [], env = {}, port, key, decks = built }) {
+export async function session({ cdp, app, args = [], bridgeArgs = [], bridgeCommand, env = {}, port, key, decks = built }) {
   const dir = scratch('session');
   port ??= await freePort();
   key ??= join(dir, 'key');
   const files = scratch('files');
-  const command = `"${process.execPath}" "${join(repo, 'scripts/live.mjs')}" --stdio --cdp ${cdp} --app ${app} --files "${files}" --downloads "${files}" ${bridgeArgs.join(' ')}`;
+  const command = bridgeCommand ?? `"${process.execPath}" "${join(repo, 'scripts/live.mjs')}" --stdio --cdp ${cdp} --app ${app} --files "${files}" --downloads "${files}" ${bridgeArgs.join(' ')}`;
   const child = spawn(process.execPath, [join(repo, 'scripts/session.mjs'), '--dir', dir, '--port', String(port), '--key', key, '--bridge', command, '--deck', decks, '--voice', 'none', ...args], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   started.push(child);
   let out = '';

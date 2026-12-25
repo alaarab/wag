@@ -1,6 +1,6 @@
 // npm run make <deck>: writes the files a guided deck plays with, next to the deck's other
 // public files, under the folder the deck names in `assets`:
-//   audio/<key>.mp3     one per narration line, in the voice WAG_TTS picks: Piper (the default),
+//   audio/<key>-<voice>.mp3  one per narration line, in the voice WAG_TTS picks: Piper (the default),
 //                       Kokoro or Pocket on this machine, or ElevenLabs (see scripts/media/voices.mjs)
 //   handouts/<slide>.docx  a Word document for each slide that asks for one
 //   handouts/<deck>.docx   every slide in one Word document
@@ -8,7 +8,8 @@
 //   walk.json           a guided deck's steps, for a live session to play on the page itself
 // Nothing here is needed to play a deck: without audio the browser's own voice reads the lines.
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -44,7 +45,28 @@ if (!deck.assets) {
 }
 const out = join(pub, deck.assets);
 mkdirSync(out, { recursive: true });
-const made = existsSync(join(out, 'wag.json')) ? JSON.parse(readFileSync(join(out, 'wag.json'), 'utf8')) : {};
+const manifest = join(out, 'wag.json');
+let made = {};
+try {
+  if (existsSync(manifest)) made = JSON.parse(readFileSync(manifest, 'utf8')) ?? {};
+} catch (error) {
+  if (!(error instanceof SyntaxError)) throw error;
+  console.warn('Rebuilding the narration cache because wag.json is unreadable.');
+}
+
+function publish(file, data) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, data);
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+const clipName = (key, id) => `${key}-${createHash('sha256').update(id).digest('hex').slice(0, 16)}.mp3`;
+// a clip made before clips were named after their voice
+const older = (key, file) => /^[a-f0-9]{16}$/.test(key) && file === `${key}.mp3`;
 
 // ---- narration audio -------------------------------------------------------------------------
 
@@ -68,6 +90,7 @@ if (voice?.why && voice.name !== 'piper') {
   process.exit(1);
 }
 if (voice?.why) {
+  voice.close();
   console.log(`No narration audio written: ${voice.why}`);
   console.log('The browser will read the lines with its own voice.');
 } else if (voice) {
@@ -77,27 +100,48 @@ if (voice?.why) {
   let fresh = 0;
   const speak = async (line) => {
     const key = wag.lineKey(line);
-    const file = `${key}.mp3`;
-    if (!kept[key] || !existsSync(join(audioDir, file))) {
-      await voice.say(line, join(audioDir, file));
-      fresh++;
+    const old = kept[key]?.file;
+    const named = clipName(key, voice.id);
+    const file = older(key, old) && existsSync(join(audioDir, old)) ? old : named;
+    // a clip said in this voice before a run was cut short is whole, so it is not said (or paid for) again
+    const reuse = existsSync(join(audioDir, file));
+    const path = join(audioDir, file);
+    const temp = reuse ? null : join(audioDir, `.${randomUUID()}.mp3`);
+    try {
+      if (temp) await voice.say(line, temp);
+      const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', temp ?? path]);
+      const duration = Number(stdout);
+      if (!Number.isFinite(duration) || duration <= 0) throw new Error(`No audio in ${file}`);
+      if (temp) {
+        renameSync(temp, path);
+        fresh++;
+      }
+      audio[key] = { file, seconds: Math.round(duration * 10) / 10 };
+    } finally {
+      if (temp) rmSync(temp, { force: true });
     }
-    const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', join(audioDir, file)]);
-    audio[key] = { file, seconds: Math.round(Number(stdout) * 10) / 10 };
   };
   if (voice.name === 'elevenlabs') console.log(`Narration by ElevenLabs (${voice.id.slice('elevenlabs:'.length)}): lines not said before are sent to it.`);
   const waiting = [...lines];
+  let failed = null;
   try {
-    await Promise.all(Array.from({ length: voice.parallel }, async () => {
+    const workers = Array.from({ length: voice.parallel }, async () => {
       for (let line = waiting.shift(); line !== undefined; line = waiting.shift()) await speak(line);
-    }));
-  } catch (error) {
-    console.error(error.message);
-    process.exit(1);
+    });
+    try {
+      await Promise.all(workers);
+    } catch (error) {
+      waiting.length = 0;
+      await Promise.allSettled(workers);
+      failed = error;
+    }
   } finally {
     voice.close();
   }
-  for (const file of readdirSync(audioDir)) if (!audio[file.replace(/\.mp3$/, '')]) rmSync(join(audioDir, file));
+  if (failed) {
+    console.error(failed.message);
+    process.exit(1);
+  }
   const total = Object.values(audio).reduce((sum, clip) => sum + clip.seconds, 0);
   console.log(`Narration (${voice.name}): ${lines.length} lines, ${fresh} newly spoken, ${Math.round(total / 6) / 10} minutes in all`);
 }
@@ -166,9 +210,16 @@ const steps = deck.slides
     live: s.live,
   }));
 if (steps.some((s) => s.live)) {
-  writeFileSync(join(out, 'walk.json'), JSON.stringify({ deck: name, title: deck.title ?? name, app: deck.app, filmPreset: deck.filmPreset, steps }, null, 1));
+  publish(join(out, 'walk.json'), JSON.stringify({ deck: name, title: deck.title ?? name, app: deck.app, filmPreset: deck.filmPreset, steps }, null, 1));
   console.log(`Walk: ${steps.length} steps, for a session started with --walk ${name}`);
 }
 
-writeFileSync(join(out, 'wag.json'), JSON.stringify({ voice: Object.keys(audio).length ? voice.id : undefined, audio, handouts, whole }, null, 2));
+publish(manifest, JSON.stringify({ voice: Object.keys(audio).length ? voice.id : undefined, audio, handouts, whole }, null, 2));
+// The author's own recordings and music may be in the same folder: only clips named by us are cleared.
+if (voice && !voice.why) {
+  const current = new Set(Object.values(audio).map((clip) => clip.file));
+  const ours = readdirSync(audioDir).filter((file) => /^[a-f0-9]{16}-[a-f0-9]{16}\.mp3$/.test(file));
+  for (const [key, clip] of Object.entries(made.audio ?? {})) if (older(key, clip?.file)) ours.push(clip.file);
+  for (const file of ours) if (!current.has(file)) rmSync(join(audioDir, file), { force: true });
+}
 console.log(`Wrote ${out}`);

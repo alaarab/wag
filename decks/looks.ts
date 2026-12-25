@@ -1,9 +1,10 @@
 // One short promo, in a look made from a word. Try others from the address bar (?deck=looks&look=any
 // word), from the looks page (?looks), or in a video: npm run video looks -- --look "any word".
 import { Captions, Film, Mic } from 'lucide';
-import { arrive, aurora, bars, box, deck, fade, fresh, headline, icon, look, panel, ring, scribble, seedOr, slide, stat, text } from 'wag';
+import { MOODS, arrive, aurora, bars, box, deck, fade, fresh, headline, icon, look, panel, ring, scribble, seedOr, slide, stat, text } from 'wag';
 
-const t = fresh(seedOr('wag'));
+const requested = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('mood');
+const t = fresh(seedOr('wag'), { mood: MOODS.find((m) => m === requested) });
 // the look's own way in, its own panel and its own headline
 const rise = arrive(t);
 const card = { ...panel(t), theme: t };

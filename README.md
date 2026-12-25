@@ -384,7 +384,7 @@ A pack is a folder with a `pack.json`: everything a live session needs to know a
 npx wag live my-pack                  # the bar on the app's pages: F2 asks, Walks starts a walk
 npx wag live my-pack --walk my-deck   # start with a walk
 npx wag rehearse my-pack my-deck      # play it with nobody watching and say which steps work
-npx wag guide --pack my-pack where    # the guide's commands, pointed at that session
+npx wag guide --pack my-pack where    # for a custom port, add --port N before where
 ```
 
 `examples/snack` is a pack for the made-up page that ships with wag.
@@ -430,7 +430,7 @@ The start page has a **Download .pptx** button for each deck. Entrances and buil
 - `scripts/ask.sh`: an answerer for the Ask box, using Claude Code
 - `spike/`: the script that first tested which animation XML PowerPoint accepts
 
-wag is an early prototype. `npm test` runs the bridge and the live session as their own programs against the made-up page, in a browser with no window: what they do, and above all what they refuse. It needs a Chromium on the machine. The slides, the player and the PowerPoint export are still checked by hand.
+wag is an early prototype. `npm test` runs the bridge and the live session as their own programs against the made-up page, in a browser with no window: what they do, and above all what they refuse. It needs a Chromium on the machine. Browser tests exercise slide navigation, narration recovery and downloads. Check the visual layout and playback in PowerPoint by hand.
 
 [Change screens under a headline](docs/headline.md)
 [Follow a target in a scene or screenshot](docs/follow.md)

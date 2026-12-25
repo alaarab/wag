@@ -83,4 +83,4 @@ const end = slide(
   ]
 );
 
-export default deck({ ...look(t), title: 'A guided walkthrough', assets: '/guide', pronounce: { 'npm run make': 'N P M run make' } }, [start, cameUp, page, end]);
+export default deck({ ...look(t), title: 'A guided walkthrough', assets: '/guide-slides', pronounce: { 'npm run make': 'N P M run make' } }, [start, cameUp, page, end]);

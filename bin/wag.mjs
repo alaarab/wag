@@ -34,7 +34,7 @@
 // wag live options: --walk DECK starts with that walk, --build uses the browser for building (no
 // --live: a tab of its own, downloads kept in the session's files), --port N.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,14 +69,17 @@ function readPack(where) {
 
 const quoted = (word) => `"${String(word).replace(/(["\\$`])/g, '\\$1')}"`;
 
+// Keep the established key path for the default port.
+const sessionKey = (sessions, port = 5191) => join(sessions, Number(port) === 5191 ? 'bridge.token' : `bridge-${Number(port)}.token`);
+
 /** What starts the session for a pack: the program's arguments and the surroundings the answerer needs. */
 function sessionFor(pack, { walk, rehearse, film, build = false, port } = {}) {
   const sessions = pack.at(pack.sessions ?? 'sessions');
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
-  const dir = join(sessions, stamp);
-  mkdirSync(dir, { recursive: true });
-  const key = join(sessions, 'bridge.token');
+  mkdirSync(sessions, { recursive: true });
+  const dir = mkdtempSync(join(sessions, `${stamp}-`));
+  const key = sessionKey(sessions, port);
   // a rehearsal and a build never use the viewer's own tab or their Downloads
   const live = !build && !rehearse && !film;
   const elsewhere = Boolean(pack.bridge);
@@ -119,7 +122,24 @@ else if (command === 'dev' || command === 'build') run(process.execPath, [join(r
 else if (command === 'guide') {
   // --pack points the guide at that pack's session, so its key and its app need not be put in the shell first
   const pack = rest[0] === '--pack' ? readPack(rest[1]) : null;
-  run(process.execPath, [script('guide.mjs'), ...(pack ? rest.slice(2) : rest)], pack ? { GUIDE_KEY_FILE: join(pack.at(pack.sessions ?? 'sessions'), 'bridge.token'), GUIDE_APP: pack.app } : {});
+  const args = pack ? rest.slice(2) : rest;
+  const env = {};
+  if (pack) {
+    if (args[0] === '--port') {
+      const port = Number(args[1]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) stop('Give --port a session port number.');
+      env.GUIDE_SESSION = `http://127.0.0.1:${port}`;
+      env.GUIDE_BRIDGE = env.GUIDE_SESSION;
+      args.splice(0, 2);
+    }
+    const address = env.GUIDE_SESSION ?? process.env.GUIDE_BRIDGE ?? process.env.GUIDE_SESSION;
+    const sessions = pack.at(pack.sessions ?? 'sessions');
+    const own = sessionKey(sessions, (address && new URL(address).port) || undefined);
+    // a bridge started some other way, on a port of its own, goes by the pack's usual key
+    env.GUIDE_KEY_FILE = env.GUIDE_SESSION || existsSync(own) ? own : sessionKey(sessions);
+    env.GUIDE_APP = pack.app;
+  }
+  run(process.execPath, [script('guide.mjs'), ...args], env);
 } else if (command === 'live' || command === 'rehearse' || command === 'film' || command === 'video') {
   const [where, deck] = plain();
   const pack = readPack(where);
@@ -131,7 +151,7 @@ else if (command === 'guide') {
   if (command === 'live') {
     console.log(`A live session on ${pack.app}${made.live ? '' : ' (for building: a tab of its own)'}.`);
     console.log('In the tab the guide drives: F2 asks, F8 is Next and Continue. Steps and Walks are in the bar. Ctrl+C here ends it.');
-    console.log(`From another terminal: wag guide --pack ${where} where | walk next | record start | ...`);
+    console.log(`From another terminal: wag guide --pack ${where}${flag('port') ? ` --port ${flag('port')}` : ''} where | walk next | record start | ...`);
     console.log(`Kept in ${made.dir}`);
   }
   run(process.execPath, made.args, made.env);

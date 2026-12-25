@@ -12,8 +12,8 @@
 // Options: --out DIR (default ./wag-check/<deck>), --look WORD (as npm run video), --strict,
 // --settle S (seconds each step is given to finish moving, default 5).
 import { execFile } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { deckHomes, findDeck, openStage, plan } from './media/stage.mjs';
 
@@ -32,6 +32,11 @@ function inspect() {
   const found = [];
   const nodes = [...document.querySelectorAll('[data-wag]')].filter((node) => node.offsetParent !== null);
   if (!nodes.length) return found;
+  // Hit testing ordinarily skips painted panels with pointer-events: none.
+  // Include them while inspecting the stack, without changing the player.
+  const paint = document.createElement('style');
+  paint.textContent = '[data-wag] { pointer-events: auto !important }';
+  document.head.append(paint);
   const frame = nodes[0].parentElement.getBoundingClientRect();
   const rgba = (text) => {
     const m = /rgba?\(([^)]+)\)/.exec(text ?? '');
@@ -148,9 +153,12 @@ function inspect() {
     const colour = rgba(style.color);
     if (!colour || colour[3] < 0.5 || style.backgroundClip === 'text' || node.querySelector('[style*="background-clip"]')) continue;
     let ground = null;
-    for (const under of document.elementsFromPoint(ink.left + ink.width / 2, ink.top + ink.height / 2)) {
-      if (under === node || node.contains(under)) continue;
-      const below = getComputedStyle(under);
+    const stack = document.elementsFromPoint(ink.left + ink.width / 2, ink.top + ink.height / 2);
+    for (const under of stack.slice(stack.indexOf(node) + 1)) {
+      if (node.contains(under)) continue;
+      const below = styleOf(under);
+      const owner = under.closest('[data-wag]');
+      if (owner && Number(styleOf(owner).opacity) < 0.3) continue;
       if (under.tagName === 'IMG' || under.tagName === 'VIDEO' || under.tagName === 'CANVAS' || (below.backgroundImage !== 'none' && under.dataset.kind !== 'scene' && !under.closest('[data-kind="scene"]'))) {
         ground = null;
         break;
@@ -166,10 +174,39 @@ function inspect() {
     const contrast = (a + 0.05) / (b + 0.05);
     if (contrast < (size >= 24 ? 2.4 : 2.9)) found.push({ level: 'warning', id: node.dataset.wag, at, what: `${what} is hard to read: its colour is too close to what is behind it (contrast ${contrast.toFixed(1)})` });
   }
+  paint.remove();
   return found;
 }
 
-let stage;
+// The output path may be a folder full of unrelated work. Only replace files
+// identified by our last report, and only after the new sheet is complete.
+function publish(temp, report) {
+  const existing = new Set(readdirSync(out));
+  const owned = new Set();
+  let last = null;
+  try {
+    last = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
+  } catch {
+    // no report of ours to go by
+  }
+  // by name, not by whole path: the folder may have been moved since
+  if (last?.sheet && basename(last.sheet) === 'sheet.jpg' && Array.isArray(last.slides)) {
+    owned.add('report.json').add('sheet.jpg');
+    last.slides.forEach((slide, i) => {
+      if (basename(String(slide?.picture ?? '')) === pictureName(i)) owned.add(pictureName(i));
+    });
+  }
+  writeFileSync(join(temp, 'report.json'), JSON.stringify(report, null, 1));
+  const files = readdirSync(temp);
+  for (const file of files) {
+    if (existing.has(file) && !owned.has(file)) throw new Error(`${join(out, file)} is not from an earlier check, so it was left alone. Move it, or choose another --out folder.`);
+  }
+  for (const file of files) renameSync(join(temp, file), join(out, file));
+  for (const file of owned) if (!files.includes(file)) rmSync(join(out, file), { force: true });
+}
+
+const pictureName = (i) => `${String(i + 1).padStart(2, '0')}.jpg`;
+let stage, temp;
 const report = { deck: name, at: new Date().toISOString(), slides: [], found: [] };
 // the same thing on every step of a slide is said once, where it first shows
 const told = new Set();
@@ -180,9 +217,10 @@ const add = (entry) => {
   report.found.push(entry);
 };
 try {
-  rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  stage = await openStage(where, { look: o.look, size: 720 });
+  temp = mkdtempSync(join(out, '.wag-check-'));
+  const mediaErrors = [];
+  stage = await openStage(where, { look: o.look, size: 720, onMediaError: (index, what) => mediaErrors.push({ index, what }) });
   const { deck, wag, made } = stage;
   const { steps, said, shown, total } = plan(deck, wag, made, where, deck.video);
   const settle = Number(o.settle) * 1000;
@@ -203,11 +241,16 @@ try {
     for (const item of await stage.page.evaluate(inspect)) add({ ...item, slide: step.slide + 1, step: step.step + 1, where: label });
     // one picture a slide: as it stands after its last step
     if (steps[i + 1]?.slide !== step.slide) {
-      const file = join(out, `${String(step.slide + 1).padStart(2, '0')}.jpg`);
+      const file = join(temp, pictureName(step.slide));
       writeFileSync(file, await stage.shot());
       pictures.push(file);
-      report.slides.push({ n: step.slide + 1, name: step.name, title: step.title, picture: file });
+      report.slides.push({ n: step.slide + 1, name: step.name, title: step.title, picture: join(out, pictureName(step.slide)) });
     }
+  }
+  for (const { index, what } of mediaErrors) {
+    const slide = deck.slides[index];
+    const n = shown.indexOf(slide) + 1;
+    add({ level: 'problem', slide: n, where: `${n} ${slide.title ?? slide.name ?? ''}`.trim(), what });
   }
   for (const error of stage.errors) add({ level: 'problem', where: 'the deck', what: `threw while playing: ${error}` });
 
@@ -223,10 +266,10 @@ try {
   // every slide on one sheet, numbered
   const across = Math.min(pictures.length, deck.width >= deck.height ? 3 : 5);
   const wide = deck.width >= deck.height ? 560 : 320;
-  const sheet = join(out, 'sheet.jpg');
+  const sheet = join(temp, 'sheet.jpg');
   const tiles = pictures.map((_, i) => `[${i}:v]scale=${wide}:-2,drawtext=text='${i + 1}':x=10:y=10:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8[t${i}]`).join(';');
   await run('ffmpeg', ['-y', '-loglevel', 'error', ...pictures.flatMap((file) => ['-i', file]), '-filter_complex', `${tiles};${pictures.map((_, i) => `[t${i}]`).join('')}concat=n=${pictures.length}:v=1:a=0,tile=${across}x${Math.ceil(pictures.length / across)}:padding=6:color=0x202020`, '-frames:v', '1', '-q:v', '3', sheet]);
-  report.sheet = sheet;
+  report.sheet = join(out, 'sheet.jpg');
   report.seconds = Math.round(total);
 
   const count = (level) => report.found.filter((item) => item.level === level).length;
@@ -235,12 +278,13 @@ try {
     for (const item of report.found.filter((f) => f.level === level)) console.log(`  ${level.padEnd(8)} ${item.where}: ${item.what}${item.at ? ` [at ${item.at.x},${item.at.y}, ${item.at.w}x${item.at.h}]` : ''}`);
   }
   console.log(count('problem') + count('warning') ? `${count('problem')} problem${count('problem') === 1 ? '' : 's'}, ${count('warning')} warning${count('warning') === 1 ? '' : 's'}.` : 'Nothing out of place.');
-  console.log(`Look at it: ${sheet} (every slide), and ${out}/NN.jpg for one slide`);
-  writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 1));
+  publish(temp, report);
+  console.log(`Look at it: ${report.sheet} (every slide), and ${out}/NN.jpg for one slide`);
   process.exitCode = count('problem') || (o.strict && count('warning')) ? 1 : 0;
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
 } finally {
+  if (temp) rmSync(temp, { recursive: true, force: true });
   await stage?.close();
 }
