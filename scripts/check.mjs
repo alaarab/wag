@@ -32,6 +32,11 @@ function inspect() {
   const found = [];
   const nodes = [...document.querySelectorAll('[data-wag]')].filter((node) => node.offsetParent !== null);
   if (!nodes.length) return found;
+  // Hit testing ordinarily skips painted panels with pointer-events: none.
+  // Include them while inspecting the stack, without changing the player.
+  const paint = document.createElement('style');
+  paint.textContent = '[data-wag] { pointer-events: auto !important }';
+  document.head.append(paint);
   const frame = nodes[0].parentElement.getBoundingClientRect();
   const rgba = (text) => {
     const m = /rgba?\(([^)]+)\)/.exec(text ?? '');
@@ -148,9 +153,12 @@ function inspect() {
     const colour = rgba(style.color);
     if (!colour || colour[3] < 0.5 || style.backgroundClip === 'text' || node.querySelector('[style*="background-clip"]')) continue;
     let ground = null;
-    for (const under of document.elementsFromPoint(ink.left + ink.width / 2, ink.top + ink.height / 2)) {
-      if (under === node || node.contains(under)) continue;
-      const below = getComputedStyle(under);
+    const stack = document.elementsFromPoint(ink.left + ink.width / 2, ink.top + ink.height / 2);
+    for (const under of stack.slice(stack.indexOf(node) + 1)) {
+      if (node.contains(under)) continue;
+      const below = styleOf(under);
+      const owner = under.closest('[data-wag]');
+      if (owner && Number(styleOf(owner).opacity) < 0.3) continue;
       if (under.tagName === 'IMG' || under.tagName === 'VIDEO' || under.tagName === 'CANVAS' || (below.backgroundImage !== 'none' && under.dataset.kind !== 'scene' && !under.closest('[data-kind="scene"]'))) {
         ground = null;
         break;
@@ -166,6 +174,7 @@ function inspect() {
     const contrast = (a + 0.05) / (b + 0.05);
     if (contrast < (size >= 24 ? 2.4 : 2.9)) found.push({ level: 'warning', id: node.dataset.wag, at, what: `${what} is hard to read: its colour is too close to what is behind it (contrast ${contrast.toFixed(1)})` });
   }
+  paint.remove();
   return found;
 }
 

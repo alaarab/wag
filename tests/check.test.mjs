@@ -168,3 +168,18 @@ export default deck({}, [
   assert.ok(problems.some((p) => p.slide === 1 && p.what.includes('/missing.png')));
   assert.ok(problems.some((p) => p.slide === 2 && p.what.includes('/bad.mp4')));
 });
+
+test('contrast uses a painted panel even when it ignores the pointer', { skip }, async (t) => {
+  t.after(tidy);
+  const dir = scratch('check-panels');
+  writeFileSync(join(dir, 'panels.ts'), `import { box, deck, slide, text } from 'wag';
+export default deck({ bg: '#000000' }, [slide({}, [
+  box({ x: 50, y: 50, w: 600, h: 240, fill: '#ffffff' }),
+  text('Lost on white', { x: 80, y: 80, w: 420, h: 64, fontSize: 32, color: '#ffffff' }),
+  text('Clear on white', { x: 80, y: 180, w: 420, h: 64, fontSize: 32, color: '#000000' }),
+])]);`);
+  const result = await run('check.mjs', ['panels', '--strict', '--out', join(dir, 'report')], dir, dir);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /"Lost on white" is hard to read/);
+  assert.doesNotMatch(result.out, /"Clear on white" is hard to read/);
+});
