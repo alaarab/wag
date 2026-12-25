@@ -250,7 +250,9 @@ async function wire(target) {
  */
 async function tabToGo(to) {
   if (!liveSession) return '';
-  if (mine || blank(page.url()) || samePage(page.url(), to)) {
+  // an empty tab the guide fills is its own from then on, whatever address it goes to next
+  if (blank(page.url())) mine = true;
+  if (mine || samePage(page.url(), to)) {
     adopted = true;
     return '';
   }

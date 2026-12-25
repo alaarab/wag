@@ -48,22 +48,23 @@ describe('the bridge on the made-up page', { skip }, () => {
       writeFileSync(join(b.files, 'totals.xlsx'), await book.generateAsync({ type: 'nodebuffer' }));
     };
     await save(1);
-    // The page is read between comparisons. Signal when the first read has finished.
-    await tab.exposeFunction('replaceBook', () => save(2));
+    // The page is read between the two sums: the file is replaced once that first read has happened.
     await tab.evaluate(() => {
       const field = document.createElement('input');
       field.id = 'replace-book';
       Object.defineProperty(field, 'value', { get() {
-        window.replaceBook().then(() => {
-          document.body.append(Object.assign(document.createElement('input'), { id: 'replaced', value: 'yes' }));
-        });
+        console.log('first read');
         return 'yes';
       } });
       document.body.append(field);
     });
+    const replaced = tab.waitForEvent('console', { predicate: (m) => m.text() === 'first read', timeout: 15000 })
+      .then(() => save(2))
+      .then(() => tab.evaluate(() => document.body.append(Object.assign(document.createElement('input'), { id: 'replaced', value: 'yes' }))));
     const amount = { label: 'Total', read: { file: 'totals', sheet: 'Lines', column: 'Amount' }, equals: { value: 1 } };
     const page = css => ({ label: 'Page', read: { page: { css } }, equals: { value: 'yes' } });
     const { results } = await b.cmd('check', { items: [amount, page('#replace-book'), page('#replaced'), amount] });
+    await replaced;
     assert.deepEqual(results.map(r => r.ok), [true, true, true, true]);
     const next = await b.cmd('check', { items: [amount] });
     assert.equal(next.results[0].got, '2.00');

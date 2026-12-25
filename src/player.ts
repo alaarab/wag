@@ -171,7 +171,8 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
 
   // a deck that is narrated or hands out files gets a bar under the slide; other decks keep the whole window
   const guided = !video && deck.slides.some((s) => s.narration.length > 0 || s.downloads.length > 0 || s.handout || s.live);
-  const touchNav = !video && !guided && navigator.maxTouchPoints > 0;
+  // (a laptop that only also has a touch screen has keys, so it keeps the whole window)
+  const touchNav = !video && !guided && matchMedia('(pointer: coarse)').matches;
   const narrated = deck.slides.some((s) => s.narration.length > 0);
   // set once the bar is built: where its arrows and hint go as the window changes size, and how it stops
   let placeEdges = (_middle: number) => {};
@@ -1426,9 +1427,10 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
   }
 
   const onKey = (e: KeyboardEvent) => {
-    // Focused controls own their keys, including Space to activate a button.
+    // keys typed into a field belong to the field, and Space and Enter to the button they press
     const target = e.target instanceof HTMLElement ? e.target : null;
-    if (target && (target.isContentEditable || target.closest('input, textarea, select, button, a[href], [role="button"], video[controls]'))) return;
+    if (target && (target.isContentEditable || target.closest('input, textarea, select, video[controls]'))) return;
+    if ((e.key === ' ' || e.key === 'Enter') && target?.closest('button, [role="button"]')) return;
     // in a narrated deck Space pauses and carries on, the way it does in a video
     if (e.key === ' ' && bar && narrated) playPause();
     else if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) player.next();
@@ -1449,6 +1451,10 @@ export function mount(deck: Deck, root: HTMLElement, options: MountOptions = {})
     e.preventDefault();
   };
   window.addEventListener('keydown', onKey);
+  // a button pressed with the pointer gives the keys back to the deck, so Space goes on moving through it
+  frameEl.addEventListener('click', (e) => {
+    if (e.detail > 0 && e.target instanceof Element) e.target.closest('button')?.blur();
+  });
 
   // typing a slide number into the address bar jumps there
   const hashIndex = () => {
