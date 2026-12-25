@@ -11,8 +11,41 @@ const skip = hasBrowser ? false : 'no Chromium found: set WAG_TEST_BROWSER to on
 const run = (script, args, decks, cwd) =>
   new Promise((done) => {
     const env = { ...process.env, WAG_DECKS: decks, ...(process.env.WAG_TEST_BROWSER ? { WAG_BROWSER: process.env.WAG_TEST_BROWSER } : {}) };
-    execFile(process.execPath, [join(repo, 'scripts', script), ...args], { env, cwd }, (error, stdout, stderr) => done({ code: error?.code ?? 0, out: stdout + stderr }));
+    execFile(process.execPath, [join(repo, 'scripts', script), ...args], { env, cwd, timeout: 90000 }, (error, stdout, stderr) => done({ code: error?.killed ? 124 : error?.code ?? 0, out: error?.killed ? 'Timed out after 90 seconds' : stdout + stderr }));
   });
+
+test('a failed check leaves the existing output directory intact', async (t) => {
+  const dir = scratch('check-existing');
+  t.after(tidy);
+  mkdirSync(join(dir, 'work'));
+  writeFileSync(join(dir, 'work/notes'), 'keep');
+  writeFileSync(join(dir, '01.jpg'), 'original');
+  writeFileSync(join(dir, 'broken.ts'), 'throw new Error("unavailable")');
+  const checked = await run('check.mjs', ['broken', '--out', dir], dir, dir);
+  assert.equal(checked.code, 1, checked.out);
+  assert.equal(readFileSync(join(dir, 'work/notes'), 'utf8'), 'keep');
+  assert.equal(readFileSync(join(dir, '01.jpg'), 'utf8'), 'original');
+});
+
+test('a new report replaces its pictures and removes only its own stale slides', { skip }, async (t) => {
+  const dir = scratch('check-replace');
+  t.after(tidy);
+  const out = join(dir, 'report');
+  mkdirSync(out);
+  writeFileSync(join(dir, 'short.ts'), `import { deck, slide } from 'wag';
+export default deck({}, [slide({}, [])]);`);
+  for (const file of ['01.jpg', '02.jpg', '03.jpg', 'sheet.jpg']) writeFileSync(join(out, file), 'original');
+  writeFileSync(join(out, 'report.json'), JSON.stringify({
+    deck: 'short', sheet: join(out, 'sheet.jpg'),
+    slides: ['01.jpg', '02.jpg'].map((file) => ({ picture: join(out, file) })),
+  }));
+  const checked = await run('check.mjs', ['short', '--out', out], dir, dir);
+  assert.equal(checked.code, 0, checked.out);
+  assert.equal(JSON.parse(readFileSync(join(out, 'report.json'), 'utf8')).slides.length, 1);
+  assert.ok(readFileSync(join(out, '01.jpg')).length > 100);
+  assert.equal(existsSync(join(out, '02.jpg')), false);
+  assert.equal(readFileSync(join(out, '03.jpg'), 'utf8'), 'original');
+});
 
 describe('starters and the check', { skip }, () => {
   after(tidy);
