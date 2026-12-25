@@ -882,6 +882,26 @@ async function answer(text, where) {
 // state is "works", "words only", "your click", "failed", "stopped" (the guide would not do it) or
 // "check differs", and reason is null for the first two.
 
+// Filming and rehearsal never perform a viewer's click. Only read a dependent check
+// when the page has already reached the requested state.
+async function previewTurn(turn, app) {
+  const seen = await toBridge('turn', { live: { turn }, app, peek: true });
+  if (!seen?.ok) return { state: 'failed', why: seen?.why ?? 'no answer about your click' };
+  if (seen.reached) return { state: 'works' };
+  const there = turn.point ? await toBridge('cmd', { cmd: 'highlight', target: turn.point }) : { ok: true };
+  if (!there?.ok) return { state: 'failed', why: `the button for your click is not there: ${there?.why ?? 'no answer'}` };
+  return { state: 'your click' };
+}
+
+async function readChecks(check) {
+  const read = await toBridge('check', { live: { check } });
+  if (!read?.ok || !Array.isArray(read.results) || (check.length && !read.results.length)) {
+    return { state: 'failed', results: [], why: `the check got no answer: ${read?.why ?? 'no results'}` };
+  }
+  const bad = read.results.filter((r) => !r.skipped && !r.ok);
+  return { state: bad.length ? 'check differs' : 'works', results: read.results, bad };
+}
+
 async function rehearse(name) {
   const file = name && findWalk(name);
   if (!file) {
@@ -908,32 +928,24 @@ async function rehearse(name) {
         if (now?.ok) row.notes.push(`the page was on ${now.address}${now.dialog ? `, with the dialog "${now.dialog}" open` : ''}`);
       }
     }
-    let clicked = true;
     if (row.result === 'works' && live.turn) {
-      // the viewer's own click: only looked for. A page that is already where the click leads needs no click.
-      clicked = Boolean((await toBridge('turn', { live: { turn: live.turn }, app: made.app, peek: true }))?.reached);
-      if (!clicked) {
-        const there = live.turn.point ? await toBridge('cmd', { cmd: 'highlight', target: live.turn.point }) : { ok: true };
+      const turn = await previewTurn(live.turn, made.app);
+      row.result = turn.state;
+      if (turn.state !== 'works') {
         await toBridge('cmd', { cmd: 'clear' });
-        row.result = there?.ok ? 'your click' : 'failed';
-        row.notes.push(there?.ok ? `not pressed in a rehearsal: ${live.turn.says}` : `the button for your click is not there: ${there?.why ?? 'no answer'}`);
+        row.notes.push(turn.why ?? `not pressed in a rehearsal: ${live.turn.says}`);
       }
     }
     if (live.check && row.result === 'your click') row.notes.push('its check comes after your click, so it was not read');
-    if (live.check && row.result === 'works' && clicked) {
-      const read = await toBridge('check', { live: { check: live.check } });
-      row.checks = (read?.results ?? []).map((r) => ({ label: r.label, state: r.skipped ? 'left out' : r.ok ? 'matches' : 'differs', got: r.got, want: r.want }));
-      for (const r of read?.results ?? []) {
+    if (live.check && row.result === 'works') {
+      const read = await readChecks(live.check);
+      row.result = read.state;
+      if (read.why) row.notes.push(read.why);
+      row.checks = read.results.map((r) => ({ label: r.label, state: r.skipped ? 'left out' : r.ok ? 'matches' : 'differs', got: r.got, want: r.want }));
+      for (const r of read.results) {
         if (r.skipped) row.notes.push(`${r.label}: left out, that part is not on this page`);
         else if (r.ok) row.notes.push(`${r.label}: ${r.got}${r.want ? ` matches ${r.want}` : ''}`);
-        else {
-          row.result = 'check differs';
-          row.notes.push(`${r.label}: ${r.got}${r.want ? ` does not match ${r.want}` : ''}`);
-        }
-      }
-      if (!read?.ok) {
-        row.result = 'failed';
-        row.notes.push(`the check got no answer: ${read?.why ?? 'unknown'}`);
+        else row.notes.push(`${r.label}: ${r.got}${r.want ? ` does not match ${r.want}` : ''}`);
       }
     }
     row.seconds = Math.round((Date.now() - began) / 100) / 10;
@@ -1020,16 +1032,19 @@ async function film(name) {
       await hold(2);
       continue;
     }
-    if (step.live?.turn) {
-      if (step.live.turn.point) await toBridge('cmd', { cmd: 'highlight', target: step.live.turn.point });
-      await show({ caption: `${text}\n\nYour click: ${step.live.turn.says}`, mark: 'Your click' });
+    const turn = step.live?.turn && await previewTurn(step.live.turn, walk.app);
+    if (turn && turn.state !== 'works') {
+      if (turn.why) failed.push(`${at + 1}. ${step.title}: ${turn.why}`);
+      await show({ caption: `${text}\n\n${turn.why ?? `Your click: ${step.live.turn.says}`}`, mark: turn.why ? 'Failed' : 'Your click' });
       await hold(3);
       await toBridge('cmd', { cmd: 'clear' });
       await show({ mark: '' });
-    }
-    if (step.live?.check) {
-      const results = ((await toBridge('check', { live: { check: step.live.check } }))?.results ?? []).filter((r) => !r.skipped);
-      const bad = results.filter((r) => !r.ok);
+    } else if (step.live?.check) {
+      const read = await readChecks(step.live.check);
+      const results = read.results.filter((r) => !r.skipped);
+      const bad = read.bad ?? [];
+      if (read.state !== 'works') failed.push(`${at + 1}. ${step.title}: ${read.why ?? `check differs: ${bad.map((r) => r.label).join(', ')}`}`);
+      if (read.why) await show({ caption: `${text}\n\nCheck: ${read.why}` });
       if (results.length) {
         const line = checkLine(results.length, bad.length);
         const id = nextLineId();
