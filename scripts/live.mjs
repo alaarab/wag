@@ -1096,12 +1096,12 @@ function figure(value) {
   return m[1] ? -n : n;
 }
 
-async function read(reading, onlySheet) {
+async function read(reading, onlySheet, load) {
   if ('value' in reading) return reading.value;
   if ('add' in reading) {
     let total = 0;
-    for (const part of reading.add) total += figure(await read(part, onlySheet)) ?? NaN;
-    for (const part of reading.minus ?? []) total -= figure(await read(part, onlySheet)) ?? NaN;
+    for (const part of reading.add) total += figure(await read(part, onlySheet, load)) ?? NaN;
+    for (const part of reading.minus ?? []) total -= figure(await read(part, onlySheet, load)) ?? NaN;
     if (Number.isNaN(total)) throw new Error('one of the figures to add could not be read');
     return Math.round(total * 100) / 100;
   }
@@ -1111,7 +1111,7 @@ async function read(reading, onlySheet) {
     return reading.pick ? (new RegExp(reading.pick).exec(said)?.[1] ?? '') : said;
   }
   const wanted = new RegExp(`^${reading.sheet.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
-  const sheets = workbook(fileFor(reading.file)).filter((sheet) => wanted.test(sheet.name) && (!onlySheet || sheet.name === onlySheet));
+  const sheets = load(reading.file).filter((sheet) => wanted.test(sheet.name) && (!onlySheet || sheet.name === onlySheet));
   if (!sheets.length) throw new Error(`"${reading.file}" has no sheet called "${onlySheet ?? reading.sheet}"`);
   const debit = reading.debit ?? 'DR';
   const credit = reading.credit ?? 'CR';
@@ -1152,27 +1152,40 @@ async function read(reading, onlySheet) {
 const shown = (value) => (typeof value === 'number' ? value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(value));
 
 /** Sheet names a file reading matches, for a check made once per sheet. */
-function sheetsOf(reading) {
+function sheetsOf(reading, load) {
   const wanted = new RegExp(`^${reading.sheet.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
-  return workbook(fileFor(reading.file)).map((sheet) => sheet.name).filter((name) => wanted.test(name));
+  return load(reading.file).map((sheet) => sheet.name).filter((name) => wanted.test(name));
 }
 
-async function check(item) {
+// Keep one snapshot per file across both sides, sums and per-sheet checks in this request.
+async function checkAll(items) {
+  const books = new Map();
+  const load = (name) => {
+    const file = fileFor(name);
+    if (!books.has(file)) books.set(file, workbook(file));
+    return books.get(file);
+  };
+  const results = [];
+  for (const item of items) results.push(...(await check(item, load)));
+  return results;
+}
+
+async function check(item, load) {
   if (item.when && !(await holds(item.when))) return [{ label: item.label, ok: true, skipped: true, got: '', want: '' }];
   if (item.each && 'file' in item.read) {
     let names;
     try {
-      names = sheetsOf(item.read);
+      names = sheetsOf(item.read, load);
     } catch (error) {
       return [{ label: item.label, ok: false, got: `could not read: ${error.message.split('\n')[0]}`, want: '' }];
     }
     const out = [];
-    for (const name of names) out.push(...(await check({ ...item, each: false, label: `${item.label}, ${name}`, sheet: name })));
+    for (const name of names) out.push(...(await check({ ...item, each: false, label: `${item.label}, ${name}`, sheet: name }, load)));
     return out.length ? out : [{ label: item.label, ok: false, got: 'no sheet matched', want: '' }];
   }
   try {
-    let got = await read(item.read, item.sheet);
-    let want = await read(item.equals, 'file' in item.equals ? item.sheet : undefined);
+    let got = await read(item.read, item.sheet, load);
+    let want = await read(item.equals, 'file' in item.equals ? item.sheet : undefined, load);
     // when either side is a number, both are read as figures
     if (typeof got === 'number' || typeof want === 'number') {
       got = figure(got);
@@ -1296,9 +1309,7 @@ const commands = {
     return { did: await act({ download: target, as }), file: kept.get(as) };
   },
   async check({ items }) {
-    const results = [];
-    for (const item of items) results.push(...(await check(item)));
-    return { results };
+    return { results: await checkAll(items) };
   },
   /**
    * For building only: press a download button and keep the file without the browser ever
@@ -1494,9 +1505,7 @@ const routes = {
   check: ({ live }) =>
     inTurn(async () => {
       await tab();
-      const results = [];
-      for (const item of live.check ?? []) results.push(...(await check(item)));
-      return { ok: true, results };
+      return { ok: true, results: await checkAll(live.check ?? []) };
     }),
   clear: () => inTurn(async () => ({ ok: true, cleared: Boolean(await clear()) })),
   /** what the bar on the page was told since the last call (a bridge on its own input and output writes these out as they happen) */

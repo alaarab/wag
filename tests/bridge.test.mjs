@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import JSZip from 'jszip';
-import { readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bar, bridge, browser, built, guideTab, hasBrowser, repo, serve, eventually, tidy } from './helpers.mjs';
 
@@ -37,6 +37,37 @@ describe('the bridge on the made-up page', { skip }, () => {
     assert.deepEqual(results.map(result => result.ok), [false, false, false, false, true]);
     assert.match(results[0].got, /no column "DR"/);
     assert.match(results[1].got, /not a number/);
+  });
+
+  test('a check uses one workbook snapshot and the next check reads the replacement', async () => {
+    const book = new JSZip();
+    book.file('xl/workbook.xml', '<sheet name="Lines" r:id="1"/>');
+    book.file('xl/_rels/workbook.xml.rels', '<Relationship Id="1" Target="lines.xml"/>');
+    const save = async amount => {
+      book.file('xl/lines.xml', `<row><c r="A1"><v>Amount</v></c></row><row><c r="A2"><v>${amount}</v></c></row>`);
+      writeFileSync(join(b.files, 'totals.xlsx'), await book.generateAsync({ type: 'nodebuffer' }));
+    };
+    await save(1);
+    // The page is read between comparisons. Signal when the first read has finished.
+    await tab.exposeFunction('replaceBook', () => save(2));
+    await tab.evaluate(() => {
+      const field = document.createElement('input');
+      field.id = 'replace-book';
+      Object.defineProperty(field, 'value', { get() {
+        window.replaceBook().then(() => {
+          document.body.append(Object.assign(document.createElement('input'), { id: 'replaced', value: 'yes' }));
+        });
+        return 'yes';
+      } });
+      document.body.append(field);
+    });
+    const amount = { label: 'Total', read: { file: 'totals', sheet: 'Lines', column: 'Amount' }, equals: { value: 1 } };
+    const page = css => ({ label: 'Page', read: { page: { css } }, equals: { value: 'yes' } });
+    const { results } = await b.cmd('check', { items: [amount, page('#replace-book'), page('#replaced'), amount] });
+    assert.deepEqual(results.map(r => r.ok), [true, true, true, true]);
+    const next = await b.cmd('check', { items: [amount] });
+    assert.equal(next.results[0].got, '2.00');
+    await tab.evaluate(() => document.querySelectorAll('#replace-book, #replaced').forEach(el => el.remove()));
   });
 
   test('opens a row to look at it', async () => {
