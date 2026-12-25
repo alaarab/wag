@@ -513,12 +513,12 @@ function ringInPage(el, [note, tone, subtle]) {
   place();
 }
 
-async function ring(target, note, tone = '#8ab4ff') {
+async function ring(target, note, tone = '#8ab4ff', timeout = 6000) {
   const found = locate(target);
   // said in words, with what was looked for: a rehearsal or a guide reads this to know what to fix
-  await found.waitFor({ state: 'visible', timeout: 6000 }).catch((error) => {
+  await found.waitFor({ state: 'visible', timeout }).catch((error) => {
     const within = typeof target === 'object' && target.within ? ` in the ${target.within}` : '';
-    throw new Error(/Timeout/.test(error.message) ? `"${words(target)}" did not show on the page${within} within 6 seconds.` : error.message);
+    throw new Error(/Timeout/.test(error.message) ? `"${words(target)}" did not show on the page${within} within ${timeout / 1000} seconds.` : error.message);
   });
   await found.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
   await found.evaluate(ringInPage, [note ?? '', tone, filming?.preset === 'subtle']);
@@ -583,7 +583,7 @@ async function until(expect, ms) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await holds(expect)) return true;
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(Math.min(300, Math.max(0, end - Date.now())));
   }
   return holds(expect);
 }
@@ -1459,8 +1459,10 @@ const routes = {
         unwatched = false;
       }
     }),
-  turn: ({ live, app, again, peek }) =>
-    inTurn(async () => {
+  turn: ({ live, app, again, peek, waitMs }) => {
+    const end = Number.isFinite(waitMs) ? Date.now() + Math.min(20000, waitMs) : null;
+    return inTurn(async () => {
+      if (end !== null && Date.now() >= end) return { ok: true, reached: false };
       await tab();
       try {
         // a rehearsal only asks whether the page is already there: nothing is rung and nothing is waited for
@@ -1469,16 +1471,17 @@ const routes = {
         if (!again) {
           // already there, because the guide did it or the viewer was ahead: nothing to ring or wait for
           if (!live.turn.until.file && (await holds(live.turn.until))) return { ok: true, reached: true, already: true };
-          await ring(live.turn.point, `Your turn. ${live.turn.says}`, '#ffc46b');
+          await ring(live.turn.point, `Your turn. ${live.turn.says}`, '#ffc46b', end === null ? 6000 : Math.max(1, Math.min(6000, end - Date.now())));
           turnBegan = Date.now();
         }
-        const reached = await until({ ...live.turn.until, since: turnBegan }, 20000);
+        const reached = await until({ ...live.turn.until, since: turnBegan }, end === null ? 20000 : Math.max(0, end - Date.now()));
         if (reached) await clear();
         return { ok: true, reached };
       } catch (error) {
         return { ok: false, why: error.message.split('\n')[0] };
       }
-    }),
+    });
+  },
   /**
    * The recorded run: plays a step's `demo` (or its `show`) with no refusals, which is only safe
    * because it refuses to start anywhere but a made-up copy served from this machine.
