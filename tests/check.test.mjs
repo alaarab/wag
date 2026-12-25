@@ -146,3 +146,25 @@ export default deck({video:{hold:1,tail:0}}, [
     assert.match(checked.out, /0.60s fully visible/);
   } finally { await tidy(); }
 });
+
+test('check reports broken media on the slide that uses it', { skip, timeout: 60000 }, async (t) => {
+  t.after(tidy);
+  const dir = scratch('check-media');
+  mkdirSync(join(dir, 'public'));
+  writeFileSync(join(dir, 'public/bad.mp4'), 'no video');
+  writeFileSync(join(dir, 'media.ts'), `import { deck, slide, image, video } from 'wag';
+const frame = { x: 0, y: 0, w: 100, h: 100 };
+export default deck({}, [
+  slide({ hidden: true }, [image('/hidden.png', frame)]),
+  slide({ title: 'Photo' }, [image('/missing.png', frame)]),
+  slide({ title: 'Film' }, [video('/bad.mp4', frame)]),
+]);`);
+  const out = join(dir, 'report');
+  const checked = await run('check.mjs', ['media', '--strict', '--out', out], dir, dir);
+  assert.equal(checked.code, 1, checked.out);
+  const { found } = JSON.parse(readFileSync(join(out, 'report.json'), 'utf8'));
+  const problems = found.filter((item) => item.level === 'problem');
+  assert.equal(problems.length, 2, checked.out);
+  assert.ok(problems.some((p) => p.slide === 1 && p.what.includes('/missing.png')));
+  assert.ok(problems.some((p) => p.slide === 2 && p.what.includes('/bad.mp4')));
+});

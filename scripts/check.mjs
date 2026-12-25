@@ -210,7 +210,8 @@ const add = (entry) => {
 try {
   mkdirSync(out, { recursive: true });
   temp = mkdtempSync(join(out, '.wag-check-'));
-  stage = await openStage(where, { look: o.look, size: 720 });
+  const mediaErrors = [];
+  stage = await openStage(where, { look: o.look, size: 720, onMediaError: (index, what) => mediaErrors.push({ index, what }) });
   const { deck, wag, made } = stage;
   const { steps, said, shown, total } = plan(deck, wag, made, where, deck.video);
   const settle = Number(o.settle) * 1000;
@@ -236,6 +237,11 @@ try {
       pictures.push(file);
       report.slides.push({ n: step.slide + 1, name: step.name, title: step.title, picture: join(out, pictureName(step.slide)) });
     }
+  }
+  for (const { index, what } of mediaErrors) {
+    const slide = deck.slides[index];
+    const n = shown.indexOf(slide) + 1;
+    add({ level: 'problem', slide: n, where: `${n} ${slide.title ?? slide.name ?? ''}`.trim(), what });
   }
   for (const error of stage.errors) add({ level: 'problem', where: 'the deck', what: `threw while playing: ${error}` });
 
