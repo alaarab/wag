@@ -50,8 +50,9 @@ const floorAt = option('bar');
 const rehearseName = option('rehearse');
 const filmName = option('film');
 // one session to a port: a second start must not take the first one's key file or start a second bridge
+const server = http.createServer();
 await new Promise((free, taken) => {
-  const probe = http.createServer().once('error', taken).once('listening', () => probe.close(free)).listen(port, '127.0.0.1');
+  server.once('error', taken).listen(port, '127.0.0.1', free);
 }).catch(() => {
   console.error(`Port ${port} is in use: a session is already running there. End that one first, or start this one with another --port.`);
   process.exit(1);
@@ -1031,7 +1032,7 @@ async function film(name) {
   stop(failed.length ? 1 : 0);
 }
 
-const server = http.createServer(async (req, res) => {
+server.on('request', async (req, res) => {
   const url = new URL(req.url, 'http://x');
   // the key arrives in the address once; after that the browser carries it in a cookie, so a deck's
   // own files and audio are as closed to other programs as the bridge is
@@ -1148,7 +1149,7 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(404);
   res.end();
 });
-server.listen(port, '127.0.0.1', () => console.log(`Session console: http://127.0.0.1:${port}/?key=${token}\nTranscript: ${join(dir, 'transcript.jsonl')}   Key file: ${keyFile}`));
+console.log(`Session console: http://127.0.0.1:${port}/?key=${token}\nTranscript: ${join(dir, 'transcript.jsonl')}   Key file: ${keyFile}`);
 function stop(code = 0) {
   voice?.kill();
   // closing its input is how the bridge is told to stop and tidy the page

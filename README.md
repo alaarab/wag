@@ -384,7 +384,7 @@ A pack is a folder with a `pack.json`: everything a live session needs to know a
 npx wag live my-pack                  # the bar on the app's pages: F2 asks, Walks starts a walk
 npx wag live my-pack --walk my-deck   # start with a walk
 npx wag rehearse my-pack my-deck      # play it with nobody watching and say which steps work
-npx wag guide --pack my-pack where    # the guide's commands, pointed at that session
+npx wag guide --pack my-pack where    # for a custom port, add --port N before where
 ```
 
 `examples/snack` is a pack for the made-up page that ships with wag.
