@@ -133,7 +133,10 @@ else if (command === 'guide') {
       args.splice(0, 2);
     }
     const address = env.GUIDE_SESSION ?? process.env.GUIDE_BRIDGE ?? process.env.GUIDE_SESSION;
-    env.GUIDE_KEY_FILE = sessionKey(pack.at(pack.sessions ?? 'sessions'), address ? new URL(address).port || undefined : undefined);
+    const sessions = pack.at(pack.sessions ?? 'sessions');
+    const own = sessionKey(sessions, (address && new URL(address).port) || undefined);
+    // a bridge started some other way, on a port of its own, goes by the pack's usual key
+    env.GUIDE_KEY_FILE = env.GUIDE_SESSION || existsSync(own) ? own : sessionKey(sessions);
     env.GUIDE_APP = pack.app;
   }
   run(process.execPath, [script('guide.mjs'), ...args], env);

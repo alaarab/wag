@@ -73,18 +73,25 @@ describe('a walk on the page, with questions from the bar', { skip }, () => {
     await tab.keyboard.press('Escape');
     assert.equal(await tab.evaluate(() => document.querySelector('dialog').open), true);
   });
+});
 
-  test('the viewer downloads the workbook before the live checks run', async () => {
-    let downloads = 0;
-    tab.on('download', () => downloads++);
-    await s.guide('walk', 'next');
-    await shows(tab, /5 of 6[\s\S]*Your click: Download the entry/);
-    assert.equal(downloads, 0);
-    await tab.getByRole('button', { name: 'Download the entry' }).click({ timeout: 5000 });
-    await shows(tab, /Check: all 3 match/);
-    assert.equal(downloads, 1);
-    assert.equal(await tab.locator('#posted').isVisible(), false);
-  });
+test('the viewer downloads the workbook before the live checks run', { skip, timeout: 65000 }, async (t) => {
+  t.after(tidy);
+  const site = await serve(built);
+  const there = await browser();
+  const s = await session({ cdp: there.cdp, app: `${site.origin}/guide`, args: ['--walk', 'guided'], bridgeArgs: ['--live'] });
+  const tab = await guideTab(there.context);
+  await shows(tab, /1 of 6/);
+  let downloads = 0;
+  tab.on('download', () => downloads++);
+  assert.equal((await s.guide('walk', 'goto', '5')).ok, true);
+  await shows(tab, /5 of 6[\s\S]*Your click: Download the entry/);
+  await tab.getByText(/^Your turn\. Download the entry/).waitFor({ timeout: 5000 });
+  assert.equal(downloads, 0);
+  await tab.getByRole('button', { name: 'Download the entry' }).click({ timeout: 5000 });
+  await shows(tab, /Check: all 3 match/);
+  assert.equal(downloads, 1);
+  assert.equal(await tab.locator('#posted').isVisible(), false);
 });
 
 describe('the bar with nothing playing', { skip }, () => {
