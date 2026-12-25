@@ -907,6 +907,18 @@ async function readChecks(check) {
   return { state: bad.length ? 'check differs' : 'works', results: read.results, bad };
 }
 
+// A practice page on this machine can hand over its workbook with nobody watching, so the checks on
+// it can be read. Only the download the step declares is done, through the bridge's guarded action.
+// On any other page, and in a live walk, it stays the viewer's own click.
+async function practiceDownload(live) {
+  const file = live?.turn?.until?.file;
+  const action = live?.demo?.[0];
+  if (!file || live.show || live.demo.length !== 1 || !action?.download || action.as !== file.as) return false;
+  const now = await toBridge('cmd', { cmd: 'where' });
+  return Boolean(now?.ok) && ['127.0.0.1', 'localhost'].includes(new URL(now.address).hostname);
+}
+const takeDownload = (live, app) => toBridge('demo', { app, live: { demo: live.demo } });
+
 async function rehearse(name) {
   const file = name && findWalk(name);
   if (!file) {
@@ -923,8 +935,9 @@ async function rehearse(name) {
     rows.push(row);
     const live = step.live ?? {};
     if (live.show?.some((action) => 'go' in action)) broken = 0;
-    if (live.show) {
-      const did = await toBridge('show', { live: { show: live.show }, app: made.app, quick: true });
+    const download = await practiceDownload(live);
+    if (download || live.show) {
+      const did = await (download ? takeDownload(live, made.app) : toBridge('show', { live: { show: live.show }, app: made.app, quick: true }));
       row.did = did?.done ?? [];
       if (!did?.ok) {
         row.result = did?.refused ? 'stopped' : 'failed';
@@ -933,7 +946,7 @@ async function rehearse(name) {
         if (now?.ok) row.notes.push(`the page was on ${now.address}${now.dialog ? `, with the dialog "${now.dialog}" open` : ''}`);
       }
     }
-    if (row.result === 'works' && live.turn) {
+    if (row.result === 'works' && live.turn && !download) {
       const turn = await previewTurn(live.turn, made.app);
       row.result = turn.state;
       if (turn.state !== 'works') {
@@ -1022,7 +1035,8 @@ async function film(name) {
     walk.at = at;
     const text = stepText(step);
     await show({ head: stepHead(), caption: text, asked: '', mark: '', back: false, next: '', auto: undefined, busy: false, menu: undefined });
-    const moving = step.live?.show ? toBridge('show', { live: { show: step.live.show }, app: walk.app }) : null;
+    const download = await practiceDownload(step.live);
+    const moving = download ? takeDownload(step.live, walk.app) : (step.live?.show ? toBridge('show', { live: { show: step.live.show }, app: walk.app }) : null);
     for (const line of step.lines) {
       const audio = line.audio && join(walk.dir, 'audio', line.audio);
       const heard = Boolean(audio && existsSync(audio));
@@ -1037,7 +1051,7 @@ async function film(name) {
       await hold(2);
       continue;
     }
-    const turn = step.live?.turn && await previewTurn(step.live.turn, walk.app);
+    const turn = step.live?.turn && !download && await previewTurn(step.live.turn, walk.app);
     if (turn && turn.state !== 'works') {
       if (turn.why) failed.push(`${at + 1}. ${step.title}: ${turn.why}`);
       await show({ caption: `${text}\n\n${turn.why ?? `Your click: ${step.live.turn.says}`}`, mark: turn.why ? 'Failed' : 'Your click' });

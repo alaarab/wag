@@ -73,6 +73,18 @@ describe('a walk on the page, with questions from the bar', { skip }, () => {
     await tab.keyboard.press('Escape');
     assert.equal(await tab.evaluate(() => document.querySelector('dialog').open), true);
   });
+
+  test('the viewer downloads the workbook before the live checks run', async () => {
+    let downloads = 0;
+    tab.on('download', () => downloads++);
+    await s.guide('walk', 'next');
+    await shows(tab, /5 of 6[\s\S]*Your click: Download the entry/);
+    assert.equal(downloads, 0);
+    await tab.getByRole('button', { name: 'Download the entry' }).click({ timeout: 5000 });
+    await shows(tab, /Check: all 3 match/);
+    assert.equal(downloads, 1);
+    assert.equal(await tab.locator('#posted').isVisible(), false);
+  });
 });
 
 describe('the bar with nothing playing', { skip }, () => {
