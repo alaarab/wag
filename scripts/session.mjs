@@ -29,7 +29,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { assemble } from './media/assemble.mjs';
+import { assemble, srt } from './media/assemble.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
@@ -253,8 +253,6 @@ function startRecording() {
   return { ok: true, folder };
 }
 
-const clock = (t) => `${String(Math.floor(t / 3600)).padStart(2, '0')}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')},${String(Math.round((t % 1) * 1000)).padStart(3, '0')}`;
-
 async function stopRecording({ gif = false, width = 960 } = {}) {
   if (!recording) return { ok: false, why: 'nothing is being recorded' };
   const done = recording;
@@ -267,10 +265,13 @@ async function stopRecording({ gif = false, width = 960 } = {}) {
   // each picture is held until the next one
   const list = done.frames.map((f, i) => `file '${f.file}'\nduration ${(((done.frames[i + 1]?.t ?? length) - f.t) || 0.4).toFixed(3)}`).join('\n');
   writeFileSync(join(done.folder, 'frames.txt'), `${list}\nfile '${done.frames.at(-1).file}'\n`);
-  const spoken = said.filter((l) => l.audio);
+  const narration = said.filter((line) => line.who === 'guide').map((line) => ({
+    at: line.t, seconds: line.seconds ?? reading(line.text), text: line.text,
+    file: line.audio ? join(dir, 'audio', line.audio) : undefined,
+  }));
   const video = join(done.folder, 'session.mp4');
-  await assemble({ pictures: { list: join(done.folder, 'frames.txt') }, length, out: video, lines: spoken.map((l) => ({ at: l.t, seconds: l.seconds ?? 3, text: l.text, file: join(dir, 'audio', l.audio) })), label, width: 1600 }).end();
-  writeFileSync(join(done.folder, 'session.srt'), spoken.map((l, i) => `${i + 1}\n${clock(l.t)} --> ${clock(l.t + (l.seconds ?? 3))}\n${l.text}\n`).join('\n'));
+  await assemble({ pictures: { list: join(done.folder, 'frames.txt') }, length, out: video, lines: narration, label, width: 1600 }).end();
+  writeFileSync(join(done.folder, 'session.srt'), srt(narration));
   // the written walkthrough: what was asked, what was said, and the page as it looked when each line ended
   const out = [`# Walkthrough of a live session, ${new Date(done.began).toLocaleString('en-US')}`, '', ...(label ? [`**${label}.** Not for sharing.`, ''] : [])];
   mkdirSync(join(done.folder, 'pictures'), { recursive: true });
@@ -371,10 +372,14 @@ const reading = (text) => Math.max(3, Math.round(text.split(/\s+/).length / 2.6)
 async function deckLine(line) {
   const file = line.audio && join(walk.dir, 'audio', line.audio);
   if (sound && file && existsSync(file)) {
-    const got = await toBridge('cmd', { cmd: 'speak', audio: readFileSync(file).toString('base64') });
+    const clip = readFileSync(file);
+    const got = await toBridge('cmd', { cmd: 'speak', audio: clip.toString('base64') });
     if (got?.played) {
-      add({ who: 'guide', text: line.text, seconds: line.seconds, onPage: true });
-      return line.seconds ?? got.seconds ?? reading(line.text);
+      const seconds = line.seconds ?? got.seconds ?? reading(line.text);
+      const audio = recording ? `${nextLineId()}.mp3` : undefined;
+      if (audio) writeFileSync(join(dir, 'audio', audio), clip);
+      add({ who: 'guide', text: line.text, audio, seconds, onPage: true });
+      return seconds;
     }
   }
   if (!sound) {
@@ -1186,9 +1191,9 @@ server.on('request', async (req, res) => {
     listeners.add(send);
     return req.on('close', () => listeners.delete(send));
   }
-  const audio = /^\/audio\/(line-\d+\.wav)$/.exec(url.pathname)?.[1];
+  const audio = /^\/audio\/(line-\d+\.(?:wav|mp3))$/.exec(url.pathname)?.[1];
   if (audio && existsSync(join(dir, 'audio', audio))) {
-    res.writeHead(200, { 'Content-Type': 'audio/wav' });
+    res.writeHead(200, { 'Content-Type': audio.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav' });
     return createReadStream(join(dir, 'audio', audio)).pipe(res);
   }
   if (url.pathname === '/mirror') {
