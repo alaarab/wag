@@ -2,7 +2,8 @@
 // talked to on its input and output, the way a session talks to it.
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { readdirSync } from 'node:fs';
+import JSZip from 'jszip';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bar, bridge, browser, built, guideTab, hasBrowser, repo, serve, eventually, tidy } from './helpers.mjs';
 
@@ -71,6 +72,21 @@ describe('the bridge on the made-up page', { skip }, () => {
     await b.cmd('bar', { state: null });
   });
 
+  test('a reused download alias waits for its new file and reports save failures', async () => {
+    const pages = await serve(join(repo, 'tests/pages'));
+    await b.cmd('goto', { to: `${pages.origin}/sends.html` });
+    const download = (as) => b.cmd('download', { target: { css: '#sheet' }, as });
+    assert.equal((await download('again')).ok, true);
+    await tab.evaluate(() => { document.querySelector('#sheet').onclick = () => location.assign('/slow.csv'); });
+    const second = await download('again');
+    assert.equal(second.ok, true, second.why);
+    assert.equal(readFileSync(second.file, 'utf8'), 'new,complete');
+    mkdirSync(join(b.files, 'blocked.csv'));
+    const failed = await download('blocked');
+    assert.equal(failed.ok, false);
+    assert.match(failed.why, /rename|directory/i);
+  });
+
   test('a step that branches waits for a part that is still on its way, and for no longer', async () => {
     const pages = await serve(join(repo, 'tests/pages'));
     await b.cmd('goto', { to: `${pages.origin}/sends.html` });
@@ -84,6 +100,21 @@ describe('the bridge on the made-up page', { skip }, () => {
     assert.deepEqual(shown.done.slice(1), ['Pointed at Arrived after a while']);
   });
 });
+
+for (const route of ['?id=2#edit', '?id=1#other']) {
+  test(`leaves a different record open when going to ${route}`, { skip }, async (t) => {
+    t.after(tidy);
+    const site = await serve(join(repo, 'tests/pages'));
+    const there = await browser();
+    const theirs = there.context.pages()[0];
+    const original = `${site.origin}/sends.html?id=1#edit`;
+    await theirs.goto(original);
+    const b = await bridge({ cdp: there.cdp, app: site.origin, args: ['--live'] });
+    const went = await b.cmd('goto', { to: '/sends.html' + route });
+    assert.match(went.did ?? went.done, /in a tab of its own/);
+    assert.equal(theirs.url(), original);
+  });
+}
 
 describe('the bridge in a session the viewer started', { skip }, () => {
   let site, there, b, theirs;
@@ -146,15 +177,15 @@ describe('the bridge in a session the viewer started', { skip }, () => {
 });
 
 describe('the bridge on a page that is not on this machine', { skip }, () => {
-  let site, b, state;
+  let site, b, state, tab;
   before(async (context) => {
     // any address but this machine's own name: a second loopback address stands in for a real system
     site = await serve(join(repo, 'tests/pages'), '127.0.0.2').catch(() => null);
     if (!site) return context.skip('127.0.0.2 is not an address on this machine');
     const there = await browser();
-    b = await bridge({ cdp: there.cdp, app: site.origin });
+    b = await bridge({ cdp: there.cdp, app: site.origin, args: ['--reads', '/search'] });
     await b.cmd('goto', { to: '/sends.html' });
-    const tab = await guideTab(there.context, 'sends.html');
+    tab = await guideTab(there.context, 'sends.html');
     state = () => tab.locator('#state').innerText();
   });
   after(tidy);
@@ -193,5 +224,22 @@ describe('the bridge on a page that is not on this machine', { skip }, () => {
     const ticked = await b.show({ fill: 'x', into: { css: '#agree' } });
     assert.equal(ticked.refused, true);
     assert.match(ticked.why, /not a text box/);
+  });
+
+  test('only POST is a declared read, even when preparing a download or capture', async () => {
+    const before = site.sent.length;
+    await tab.evaluate(() => {
+      document.querySelector('#more').onclick = () => {
+        fetch('/search', { method: 'POST' });
+        fetch('/search', { method: 'DELETE' }).catch(() => {});
+      };
+    });
+    const target = { css: '#more' };
+    for (const cmd of ['download', 'capture', 'click']) {
+      const answer = await b.cmd(cmd, { target, as: 'report' });
+      assert.equal(answer.refused, true, answer.why);
+      assert.match(answer.why, /DELETE \/search/);
+    }
+    assert.deepEqual(site.sent.slice(before), Array(3).fill('POST /search'));
   });
 });

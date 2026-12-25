@@ -108,8 +108,12 @@ let mine = false;
 let adopted = true;
 const samePage = (a, b) => {
   try {
-    const [x, y] = [new URL(a), new URL(b)];
-    return x.origin === y.origin && x.pathname.replace(/\/$/, '') === y.pathname.replace(/\/$/, '');
+    // the query and the hash count: they often say which record is open
+    const whole = (address) => {
+      const { origin, pathname, search, hash } = new URL(address);
+      return origin + pathname.replace(/\/$/, '') + search + hash;
+    };
+    return whole(a) === whole(b);
   } catch {
     return false;
   }
@@ -180,7 +184,12 @@ async function tab() {
       // (noted when it began: the step may be over by the time it ends), or else by its own name
       const names = new Map();
       const stopped = new Set();
-      session.on('Browser.downloadWillBegin', (event) => (stopIfOurs(event) ? stopped.add(event.guid) : names.set(event.guid, { name: event.suggestedFilename, as: wanted?.as })));
+      session.on('Browser.downloadWillBegin', (event) => {
+        if (stopIfOurs(event)) return stopped.add(event.guid);
+        const request = wanted && !wanted.guid ? wanted : null;
+        if (request) request.guid = event.guid;
+        names.set(event.guid, { name: event.suggestedFilename, request });
+      });
       session.on('Browser.downloadProgress', (event) => {
         const folder = liveSession ? downloadsDir : filesDir;
         // a small file can finish before the cancel reaches the browser: the stopped download is then removed here
@@ -189,18 +198,11 @@ async function tab() {
           rmSync(join(folder, event.guid), { force: true });
           return;
         }
-        if (event.state !== 'completed' || !names.has(event.guid)) return;
-        const { name, as } = names.get(event.guid);
+        if (!['completed', 'canceled'].includes(event.state) || !names.has(event.guid)) return;
+        const { name, request } = names.get(event.guid);
         names.delete(event.guid);
-        const file = join(folder, as ? as + extname(name) : name);
-        try {
-          renameSync(join(folder, event.guid), file);
-        } catch {
-          return;
-        }
-        lastDownload = { name, file, at: Date.now() };
-        kept.set(name, file);
-        if (as) kept.set(as, file);
+        if (event.state === 'canceled') return request?.finish('Download canceled');
+        keepFile(join(folder, event.guid), folder, name, request);
       });
     }
   }
@@ -297,16 +299,36 @@ let wanted = null;
 let acting = false;
 let stoppedFiles = [];
 let lastDownload = null;
+function keepFile(temp, folder, name, request) {
+  // A late completion must never replace the file for a newer use of the alias.
+  if (request && request !== wanted) return rmSync(temp, { force: true });
+  const file = join(folder, request?.as ? request.as + extname(name) : name);
+  try {
+    renameSync(temp, file);
+  } catch (error) {
+    request?.finish(error.message);
+    return;
+  }
+  lastDownload = { name, file, at: Date.now() };
+  kept.set(name, file);
+  if (request?.as) kept.set(request.as, file);
+  request?.finish();
+}
+
 async function keepDownload(download) {
-  // set off by the guide's own press in a live session: it is being stopped, not kept
   if (liveSession && acting) return void download.cancel().catch(() => {});
-  const name = wanted?.as ? wanted.as + extname(download.suggestedFilename()) : download.suggestedFilename();
-  const file = join(wanted?.dir ?? downloadsDir, name);
-  // in a windowless browser the browser itself writes the file (see tab()) and this fails; that path keeps it
-  if (!(await download.saveAs(file).then(() => true, () => false))) return;
-  lastDownload = { name: download.suggestedFilename(), file, at: Date.now() };
-  if (wanted?.as) kept.set(wanted.as, file);
-  kept.set(download.suggestedFilename(), file);
+  // Headless Chromium writes the file under its download GUID (see tab()).
+  if (!windowed) return;
+  const request = wanted && !wanted.download ? wanted : null;
+  if (request) request.download = download;
+  const folder = request ? filesDir : downloadsDir;
+  const temp = join(folder, randomBytes(16).toString('hex'));
+  try {
+    await download.saveAs(temp);
+    keepFile(temp, folder, download.suggestedFilename(), request);
+  } catch (error) {
+    request?.finish(error.message);
+  }
 }
 
 /**
@@ -357,7 +379,8 @@ async function sendingOnlyReads(work) {
   const gate = (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method()) || readsWithPost.some((prefix) => path.startsWith(prefix))) return route.continue();
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method())) return route.continue();
+    if (request.method() === 'POST' && readsWithPost.some((prefix) => path.startsWith(prefix))) return route.continue();
     // Two things a browser sends by itself are not the press sending anything, and go through: its
     // report that a page broke its own content rules, and the renewal of a sign-in that is running out.
     if (isBrowserReport(request) || /(^|&)grant_type=refresh_token(&|$)/.test(request.postData() ?? '')) return route.continue();
@@ -599,7 +622,7 @@ async function act(action, base) {
     const to = /^https?:/.test(action.go) ? action.go : `${appOverride ?? base ?? ''}${action.go}`;
     const where = await tabToGo(to);
     await clear();
-    if (page.url() !== to) await page.goto(to, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    if (!samePage(page.url(), to)) await page.goto(to, { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await drawBar();
     return `Opened ${new URL(to).pathname}${new URL(to).search}${where}`;
@@ -673,17 +696,22 @@ async function act(action, base) {
   }
   if ('download' in action) {
     if (liveSession) throw new Refused('In a live session a download is your own click, so the file lands in your Downloads. The guide rings the button and waits.');
+    // from here on the name means this download: an earlier file is never read in its place
+    kept.set(action.as, null);
     const found = await ring(action.download);
     await guard(found);
     await watched(700);
     await clear();
-    wanted = { as: action.as, dir: filesDir };
+    const saved = new Promise((finish) => { wanted = { as: action.as, finish }; });
+    let timer;
     try {
-      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 45000 }), found.click({ timeout: 15000 })]);
-      const until = Date.now() + 15000;
-      while (!kept.has(action.as) && Date.now() < until) await page.waitForTimeout(200);
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 45000 }), lookOnly(() => found.click({ timeout: 15000 }))]);
+      const timeout = new Promise((done) => { timer = setTimeout(() => done('The download did not finish within 60 seconds'), 60000); });
+      const error = await Promise.race([saved, timeout]);
+      if (error) throw new Error(error);
       return `Downloaded ${download.suggestedFilename()}`;
     } finally {
+      clearTimeout(timer);
       wanted = null;
     }
   }
@@ -696,7 +724,7 @@ async function act(action, base) {
   }
   if ('press' in action) {
     mayActHere('press Escape');
-    await page.keyboard.press('Escape');
+    await lookOnly(() => page.keyboard.press('Escape'));
     return 'Closed it';
   }
   if ('wait' in action) {
@@ -999,7 +1027,7 @@ async function drawBar() {
 // ---- workbooks --------------------------------------------------------------------------------
 
 function fileFor(name) {
-  const file = kept.get(name) ?? [name, `${name}.xlsx`].map((n) => join(filesDir, n)).find(existsSync);
+  const file = kept.has(name) ? kept.get(name) : [name, `${name}.xlsx`].map((n) => join(filesDir, n)).find(existsSync);
   if (!file) throw new Error(`There is no file called "${name}" yet. Download it first.`);
   return file;
 }
@@ -1263,6 +1291,7 @@ const commands = {
    */
   async capture({ target, as }) {
     if (liveSession) throw new Refused('In a live session a download is your own click.');
+    kept.set(as, null);
     const found = await ring(target);
     await guard(found);
     await clear();
@@ -1303,7 +1332,7 @@ const commands = {
       );
     });
     try {
-      await found.click({ timeout: 15000 });
+      await lookOnly(() => found.click({ timeout: 15000 }));
       const end = Date.now() + 90000;
       while (Date.now() < end && !(await page.evaluate(() => Boolean(window.__wagCatch.got)))) {
         if ((lastDownload?.at ?? 0) > before) throw new Error(`The browser downloaded ${lastDownload.name} itself; it was kept, but it was not caught quietly`);

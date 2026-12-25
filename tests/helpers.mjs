@@ -60,6 +60,11 @@ export function serve(root, host = '127.0.0.1') {
       return res.end();
     }
     // an answer that takes its time, for a page whose part arrives late
+    if (path === '/slow.csv') {
+      res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="sheet.csv"' });
+      res.write('new,');
+      return void setTimeout(() => res.end('complete'), 1200);
+    }
     if (path === '/slow') return void setTimeout(() => res.end('late'), 1700);
     const file = join(root, normalize(path === '/' ? '/index.html' : path));
     if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
