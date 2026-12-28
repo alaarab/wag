@@ -82,7 +82,9 @@ const asked = new Map();
 let askId = 0;
 if (bridgeCommand) {
   bridge = spawn('bash', ['-c', bridgeCommand], { stdio: ['pipe', 'pipe', 'inherit'] });
-  createInterface({ input: bridge.stdout }).on('line', (line) => {
+  const replies = createInterface({ input: bridge.stdout });
+  replies.on('line', (line) => {
+    if (!bridge) return;
     let said;
     try {
       said = JSON.parse(line);
@@ -99,28 +101,39 @@ if (bridgeCommand) {
     }
     // something pressed or asked in the bar on the page
     if (said.event) return void onPage(said.event).catch((error) => console.log(`The bar: ${error.message.split('\n')[0]}`));
-    asked.get(said.id)?.(said.answer);
+    asked.get(said.id)?.done(said.answer);
     asked.delete(said.id);
   });
   const stopped = (reason) => {
     if (!bridge) return;
     bridgeReady = false;
+    bridge.stdin.end();
     bridge = null;
-    for (const done of asked.values()) done({ ok: false, why: 'the bridge stopped' });
+    for (const { done, readOnly } of asked.values()) {
+      const advice = readOnly ? 'Retry the read after reconnecting.' : 'The action may have run. Check the page before retrying.';
+      done({ ok: false, why: `The bridge stopped replying (${reason}). ${advice}` });
+    }
     asked.clear();
-    console.log(`The bridge stopped (${reason}).`);
+    console.log(`The bridge stopped replying (${reason}).`);
     if (batch && !stopping) stop(1);
   };
   bridge.on('error', error => stopped(error.message));
-  // a bridge that is gone cannot be written to: its exit says so, and the session stays up
-  bridge.stdin.on('error', () => {});
-  bridge.on('exit', (code, signal) => stopped(code ?? signal));
+  // The last line has been delivered, but the process may still be waiting for input.
+  replies.on('close', () => stopped('reply pipe closed'));
+  replies.on('error', error => stopped(error.message));
+  bridge.stdin.on('error', error => stopped(error.message));
+  bridge.on('exit', (code, signal) => {
+    console.log(`The bridge stopped (${code ?? signal}).`);
+    stopped(code ?? signal);
+  });
 }
 const toBridge = (route, body) =>
   new Promise((done) => {
     if (!bridge) return done({ ok: false, why: 'the bridge is not running' });
     const id = ++askId;
-    asked.set(id, done);
+    const readOnly = ['status', 'check'].includes(route) ||
+      (route === 'cmd' && ['where', 'find', 'read', 'check', 'frame'].includes(body?.cmd));
+    asked.set(id, { done, readOnly });
     bridge.stdin.write(`${JSON.stringify({ id, route, body })}\n`);
   });
 
