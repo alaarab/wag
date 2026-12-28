@@ -2,7 +2,7 @@
 // is kept for later. The session, the bridge and the answerer are separate programs, as for real;
 // the bar is read and pressed the way a person with a screen reader and a mouse would.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -200,4 +200,31 @@ test('a forward jump keeps the dialog opened by a completed prerequisite', { ski
   await shows(tab, /End of the walkthrough/);
   assert.match((await s.guide('where')).dialog, /Biscuits bought/);
   assert.doesNotMatch((await bar(tab)).text, /did not get there/);
+});
+
+test('a lost response distinguishes reads from actions that may already have run', { timeout: 12000 }, async (t) => {
+  const dir = scratch('disconnect');
+  const port = await freePort();
+  const key = join(dir, 'key');
+  // Lose the output pipe after two commands, keeping the process alive until stdin closes.
+  const command = `echo '{"ready":true}'; read -rt 6 first && read -rt 6 second; exec 1>&-; read -rt 6 last`;
+  const child = spawn(process.execPath, [join(repo, 'scripts/session.mjs'), '--dir', dir,
+    '--key', key, '--port', String(port), '--voice', 'none', '--bridge', command],
+  { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 });
+  t.after(tidy);
+  t.after(() => child.kill());
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  await eventually(() => output, (text) => text.includes('Session console'), { ms: 3000 });
+  const send = (cmd) => fetch(`http://127.0.0.1:${port}/live/cmd`, {
+    method: 'POST', body: JSON.stringify({ cmd }), signal: AbortSignal.timeout(4000),
+    headers: { 'x-wag-key': readFileSync(key, 'utf8') },
+  }).then((response) => response.json());
+  const [read, click] = await Promise.all([send('where'), send('click')]);
+  assert.equal(read.ok, false);
+  assert.equal(click.ok, false);
+  assert.match(read.why, /reply pipe closed.*Retry the read/);
+  assert.doesNotMatch(read.why, /may have run/);
+  assert.match(click.why, /reply pipe closed.*may have run.*Check the page/);
+  assert.match((await send('where')).why, /not running/);
 });
